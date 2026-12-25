@@ -4,12 +4,12 @@
 
 SignSetu is a limited-vocabulary, two-way communication assistant for a college help desk. A Deaf student selects (or, in Phases 3–5, signs) deliberate isolated glosses, reviews and confirms the proposed sentence in English, Hindi, or Odia, and plays speech output via Bulbul. The staff member's spoken reply is transcribed via Saaras as a full caption first, then mapped strictly to rights-cleared local sign clips when available.
 
-> **Current status (25 Dec 2026):** **Phase 0 (Setup)** and **Phase 1 (Conversation core)** are implemented and verified in zero-network mock and offline demo modes. Live Sarvam execution is wired against `sarvamai==0.1.52` and activates once you add `SARVAM_API_KEY` to `.env`. The React + TypeScript frontend is scheduled for Phase 2; camera/MediaPipe recognition is scheduled for Phases 3–5.
+> **Current status (25 Dec 2026):** **Phase 0 (Setup)**, **Phase 1 (Conversation core)**, and **Phase 2 (React + TypeScript Interface)** are implemented and verified in zero-network mock and offline demo modes. Live Sarvam execution is wired against `sarvamai==0.1.52` and activates once you add `SARVAM_API_KEY` to `.env`. Camera/MediaPipe recognition is scheduled for Phases 3–5.
 
 ## Architecture
 
-- **Frontend (Phase 2):** React + TypeScript (single UI path)
-- **Local service (Phase 1, active):** FastAPI bound to `127.0.0.1` (`src/app/main.py`)
+- **Frontend (Phase 2, active):** React 19 + TypeScript + Vite bound to `127.0.0.1:5173` (`frontend/src/`)
+- **Local service (Phase 1–2, active):** FastAPI bound to `127.0.0.1:8000` (`src/app/main.py`)
 - **Sarvam boundary (`src/sarvam/`):**
   - **Drafting & concept mapping:** `sarvam-105b-conversations` (`chat.completions`, JSON mode, bounded 128-token draft budget)
   - **Translation:** `mayura:v1` (optional formal mode via `sarvam-translate:v1`; bypassed for `en-IN` → `en-IN`)
@@ -45,7 +45,16 @@ Keep `.env` local (it is gitignored). To run live Sarvam calls, set `SARVAM_API_
 
 # 5. Start local FastAPI service (loopback-only)
 .\.venv\Scripts\uvicorn.exe src.app.main:app --host 127.0.0.1 --port 8000
+
+# 6. Install, test, build, and run the Phase 2 React + TypeScript frontend (loopback-only)
+npm --prefix frontend install
+npm --prefix frontend run typecheck
+npm --prefix frontend run test
+npm --prefix frontend run build
+npm --prefix frontend run dev
 ```
+
+Open `http://127.0.0.1:5173` once both services are running.
 
 ## Service Contracts
 
@@ -59,6 +68,7 @@ Keep `.env` local (it is gitignored). To run live Sarvam calls, set `SARVAM_API_
 | `POST /speak` | Speak **only** an explicitly confirmed, current-revision draft owned by the session |
 | `POST /caption` | Validate PCM WAV (rejects silence/spoofed MIME/renamed WebM) and transcribe |
 | `POST /concepts` | Map caption strictly to rights-cleared local clips in `assets/sign_cards/manifest.json` |
+| `GET /sign-clips/{clip_id}` | Serve **only** rights-cleared, local manifest-listed sign clips (blocks path traversal) |
 | `DELETE /session` | Release resources, clear drafts/caches, remove temp directories |
 | `WS /vision` | Origin-checked WebSocket stub returning `manual_selection` fallback until Phase 5 |
 

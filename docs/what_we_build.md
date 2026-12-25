@@ -40,3 +40,23 @@ Measured results, phase status, and blockers. Dates in IST. Leave unmeasured val
   - `--offline`: emitted 3 explicitly labeled `offline_demo` examples (`live_recognition: false`, `live_synthesis: false`).
 - Live API latency/credits/audio playback: **Unmeasured** (no `SARVAM_API_KEY` present).
 - ISL signer / Deaf user review: **Pending Phase 3**.
+
+## Phase 2 · Interface — Status (25 Dec 2026)
+
+- **Frontend stack (`frontend/`)**: React 19 + TypeScript 5.7 + Vite 6 bound strictly to `127.0.0.1:5173`, with `frontend/package-lock.json` committed.
+- **Core modules implemented**:
+  - `src/lib/api.ts`: typed loopback API client with `AbortController`, revision guards, and `WS /vision` helper.
+  - `src/lib/buffer.ts`: pure token buffer helpers with `event_id` deduplication and revision bumps (side effects kept outside React state updaters for StrictMode safety).
+  - `src/lib/audio.ts`: browser-side 16 kHz mono 16-bit PCM WAV recorder & Web Audio decoder (no `ffmpeg` needed; inspects real `RIFF`/`WAVE` headers), explicit consent gating, mic error recovery text, and mock-only synthetic test WAV helper.
+  - `src/components/StudentPanel.tsx`: camera unavailable/fallback status + framing hint, output language/voice/pace/formal controls, pilot vs manual-only sign chips, custom name/number token input, editable token tray (Move, Replace, Remove), Undo, confirmation-gated Clear, draft review with warnings & editable override text, explicit Confirm & Speak, Replay Audio, and Show Text fallback.
+  - `src/components/StaffPanel.tsx`: privacy notice + explicit consent checkbox before push-to-talk recording, WAV/audio upload conversion, manual typed-reply fallback, persistent full caption card (`Noto Sans Odia` / `Noto Sans Devanagari` / `Inter`), verified clip lookup with `show_caption_only` safety notice and unsupported spans highlighted.
+  - `src/components/OfflineExamplesPanel.tsx`: explicitly labeled `offline_demo` examples (`live_recognition: false`, `live_synthesis: false`).
+  - `src/components/DevDiagnosticsPanel.tsx`: collapsed-by-default diagnostics & session teardown (`DELETE /session`), logging zero message text, prompts, or credentials.
+  - `src/components/FullTextModal.tsx`: high-contrast full-text display modal with `Esc` close.
+- **Backend hardening**: added `GET /sign-clips/{clip_id}` in `src/app/main.py` serving strictly rights-cleared local manifest entries with directory containment check; bumped health/app metadata to `phase-2-interface` / `0.2.0-phase2`. Added `tests/test_phase2_sign_clips.py`.
+- **Verification note**:
+  - `npm --prefix frontend run typecheck` (`tsc --noEmit`): passed.
+  - `npm --prefix frontend run test` (`vitest run`): **13 passed (13)** across `audio_and_buffer.test.ts` (4) and `App.test.tsx` (9), covering T02, T06, T08, T10 (backend error & browser mic denial), T13, T14, T15, consent gating, and PCM WAV encoding/header checks.
+  - `npm --prefix frontend run build` (`tsc -b && vite build`): passed in `710ms` (`dist/index.html 0.80 kB`, `dist/assets/index-CjWnyRf2.css 12.46 kB`, `dist/assets/index-BzMg4GiJ.js 280.25 kB`).
+  - Python `py_compile` passed on `src/app/main.py` and `tests/test_phase2_sign_clips.py`; **pytest was not re-run on this machine** because no `.venv` with `fastapi`/`pytest` is installed in this workspace checkout (run `.\.venv\Scripts\python.exe -m pytest -v` once `.venv` is restored).
+  - Live browser audio/mic hardware exchange & live Sarvam API playback: **Unmeasured** (pending `.venv` + `SARVAM_API_KEY`).

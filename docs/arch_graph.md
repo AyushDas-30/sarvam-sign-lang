@@ -36,3 +36,11 @@ flowchart LR
     C --> K[105B Concept Map + Manifest Filter]
     K --> L[Local Verified Clips Only]
 ```
+
+## ADR-005: Browser-Side PCM WAV Capture & Clip Serving (Phase 2)
+- **Decision**: Capture push-to-talk microphone audio in the browser via Web Audio API and encode genuine 16 kHz mono 16-bit PCM WAV buffers (decoding uploaded non-WAV files via `AudioContext.decodeAudioData` instead of renaming containers). Serve local verified clips strictly through `GET /sign-clips/{clip_id}` after manifest rights-clearance and `relative_to` containment checks.
+- **Rationale**: Eliminates any `ffmpeg` requirement on Windows while preserving strict backend `RIFF`/`WAVE` validation and preventing path traversal or unverified clip exposure.
+
+## ADR-006: Pure Revision Buffer & Stale-Response Cancellation (Phase 2)
+- **Decision**: Frontend tracks a local `bufferRef` revision synchronized via `POST /session/edit`. Every token edit or language switch aborts in-flight `POST /draft` calls, increments a request sequence counter, marks any displayed draft outdated, revokes object URLs, and locks **Confirm & Speak** until a fresh draft returns for the current revision. Side effects execute outside React state updaters to remain StrictMode-safe.
+- **Rationale**: Guarantees late network responses cannot overwrite newer edits or unlock speech playback for outdated text (T06).

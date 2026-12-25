@@ -6,7 +6,7 @@ from typing import Optional
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from src.pipeline.conversation import ConversationPipeline
@@ -14,6 +14,7 @@ from src.sarvam.client import SarvamService
 from src.sarvam.config import Settings, load_settings
 from src.sarvam.errors import SarvamIntegrationError
 from src.sarvam.offline import get_offline_example, list_offline_examples
+from src.sarvam.validators import load_clip_manifest
 
 
 class DraftRequest(BaseModel):
@@ -55,7 +56,7 @@ def create_app(
 
     app = FastAPI(
         title="SignSetu Local Service",
-        version="0.1.0-phase1",
+        version="0.2.0-phase2",
         docs_url="/docs",
     )
     app.state.settings = cfg
@@ -79,7 +80,7 @@ def create_app(
             "status": "ok",
             "active_mode": cfg.active_mode,
             "has_api_key": cfg.has_api_key,
-            "phase": "phase-1-conversation",
+            "phase": "phase-2-interface",
         }
 
     @app.get("/capabilities")
@@ -157,6 +158,23 @@ def create_app(
             caption=req.caption,
             vocabulary_version=req.vocabulary_version,
         ).model_dump()
+
+    @app.get("/sign-clips/{clip_id}")
+    def sign_clip(clip_id: str) -> FileResponse:
+        """Serve ONLY rights-cleared, local manifest-listed sign clips (no path traversal)."""
+        _version, clips = load_clip_manifest(cfg.manifest_path)
+        meta = clips.get(clip_id)
+        if meta is None:
+            raise HTTPException(status_code=404, detail="Verified sign clip not found.")
+        base_dir = cfg.manifest_path.parent.resolve()
+        candidate = (base_dir / meta["asset_path"]).resolve()
+        try:
+            candidate.relative_to(base_dir)
+        except ValueError:
+            raise HTTPException(status_code=403, detail="Clip path escapes sign cards directory.")
+        if not candidate.is_file():
+            raise HTTPException(status_code=404, detail="Verified sign clip file is missing.")
+        return FileResponse(path=candidate)
 
     @app.delete("/session")
     def delete_session(
