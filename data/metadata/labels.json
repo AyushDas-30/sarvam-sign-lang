@@ -1,0 +1,69 @@
+{
+  "vocabulary_version": "0.1.0-phase0-placeholder",
+  "status": "unverified_english_placeholders",
+  "note": "Labels are English placeholders to be verified with a fluent ISL signer and Deaf users before training. Manual-only vocabulary is never counted as recognized signs.",
+  "pilot_signs": [
+    {
+      "gloss": "I",
+      "category": "pronoun",
+      "status": "planned_pilot",
+      "trained": false,
+      "live_tested": false,
+      "reviewer": null,
+      "variant": null,
+      "rights_cleared": false
+    },
+    {
+      "gloss": "NEED",
+      "category": "verb",
+      "status": "planned_pilot",
+      "trained": false,
+      "live_tested": false,
+      "reviewer": null,
+      "variant": null,
+      "rights_cleared": false
+    },
+    {
+      "gloss": "HELP",
+      "category": "verb_noun",
+      "status": "planned_pilot",
+      "trained": false,
+      "live_tested": false,
+      "reviewer": null,
+      "variant": null,
+      "rights_cleared": false
+    },
+    {
+      "gloss": "YES",
+      "category": "response",
+      "status": "planned_pilot",
+      "trained": false,
+      "live_tested": false,
+      "reviewer": null,
+      "variant": null,
+      "rights_cleared": false
+    },
+    {
+      "gloss": "NO",
+      "category": "negation_response",
+      "status": "planned_pilot",
+      "trained": false,
+      "live_tested": false,
+      "reviewer": null,
+      "variant": null,
+      "rights_cleared": false
+    }
+  ],
+  "candidate_additions": [
+    {"gloss": "WATER", "status": "manual_candidate"},
+    {"gloss": "WHERE", "status": "manual_candidate"},
+    {"gloss": "OFFICE", "status": "manual_candidate"},
+    {"gloss": "FORM", "status": "manual_candidate"},
+    {"gloss": "PLEASE", "status": "manual_candidate"},
+    {"gloss": "THANK_YOU", "status": "manual_candidate"},
+    {"gloss": "NAME", "status": "manual_candidate"},
+    {"gloss": "YOU", "status": "manual_candidate"},
+    {"gloss": "FOOD", "status": "manual_candidate"},
+    {"gloss": "HELLO", "status": "manual_candidate"}
+  ]
+}

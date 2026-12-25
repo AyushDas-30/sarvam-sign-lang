@@ -1,0 +1,42 @@
+# What We Built | SignSetu Build Log
+
+Measured results, phase status, and blockers. Dates in IST. Leave unmeasured values as `Unmeasured`.
+
+## Environment Snapshot (25 Dec 2026)
+
+- **Repo**: `https://github.com/AyushDas-30/sarvam-sign-lang.git` (branch `main`, initial commit `36cb459`)
+- **OS**: Windows 11 Home Single Language (PowerShell 5.1)
+- **RAM**: 15.43 GB total (~2.63 GB free during setup)
+- **Python**: 3.13.5 (64-bit) — isolated venv at `.venv`
+- **Node / npm**: v26.13.1 / 11.20.0
+- **Detected devices**: `HP True Vision FHD Camera` (OK), `Microphone Array` (OK), `Headset Microphone` (OK), `Speaker` / `Headphone` (OK)
+- **External tools**: `ffmpeg` not installed (audio path enforces validated mono WAV upload/conversion boundary; browser-side WebM decoding notes added for Phase 2)
+- **Sarvam API key**: Not set in environment or `.env` during Phase 0–1 (all automated checks ran in strict zero-network `MOCK_SARVAM=true` mode and explicit `OFFLINE_DEMO_MODE` fixture mode)
+
+## Phase 0 · Setup — Status (25 Dec 2026)
+
+- **Architecture decision**: React + TypeScript frontend + local FastAPI Python service bound to `127.0.0.1` (single UI path, per `guide.md` §3).
+- **Repo layout created**: `.gitignore`, `.env.example`, `src/{app,vision,ml,sarvam,pipeline}`, `assets/sign_cards/manifest.json`, `data/metadata/{labels,golden_cases}.json`, `models/reports/`, `docs/{what_we_build,futher_features,arch_graph}.md`, `tests/`, `scripts/`.
+- **Blockers / User Actions Required**:
+  - Confirm Luma team registration and Open Initiative track selection.
+  - Confirm public visibility of `https://github.com/AyushDas-30/sarvam-sign-lang.git` in a signed-out browser.
+  - Create `.env` from `.env.example`, add `SARVAM_API_KEY`, verify Indus credit balance, and run `scripts/smoke_conversation.py --live` for real Sarvam output & caption verification.
+- **Dependency check**:
+  - Installed and pinned in `requirements.txt`: `sarvamai==0.1.52`, `fastapi==0.168.5`, `pydantic==2.14.4`, `uvicorn==0.58.0`, `python-dotenv==1.2.4`, `python-multipart==0.0.37`, `httpx==0.29.0`, `pytest==9.2.0`.
+  - Confirmed `mediapipe` (latest `1.5.0`) has packages available for Python 3.13 (deferred installation to Phase 3).
+  - Verified actual `sarvamai 0.1.52` SDK signatures: `chat.completions` (`sarvam-105b-conversations`), `text.translate` (`mayura:v1`, `sarvam-translate:v1`), `text_to_speech.convert` (`language_code=...`, `output_audio_codec="wav"`, `bulbul:v4-flash`), `speech_to_text.transcribe` (`saaras:v4`, `mode="transcribe"`).
+
+## Phase 1 · Conversation — Status (25 Dec 2026)
+
+- Implemented `src/sarvam/` (config, errors, schemas, validators, client with zero-network mock guard & bounded retry policy, deterministic mocks with Unicode concept tokenization, explicitly labeled offline examples).
+- Implemented `src/pipeline/` (deduplicated revision-checked token buffer, session-scoped cache, session teardown, conversation orchestrator).
+- Implemented `src/app/` FastAPI loopback service (`GET /health`, `GET /capabilities`, `GET /offline-examples`, `POST /session/edit`, `POST /draft`, `POST /speak`, `POST /caption`, `POST /concepts`, `DELETE /session`, `WS /vision` stub reporting `model_unavailable`).
+- Implemented `scripts/smoke_conversation.py` supporting `--mock`, `--offline`, and `--live` modes.
+- **Automated test results (25 Dec 2026 IST)**: `25 passed, 1 warning in 1.87s` (`.venv\Scripts\python.exe -m pytest -v`).
+  - Covers Phase 0 config/layout/manifest/golden cases, buffer deduplication & revisions, T01, T02 (API), T06, T07 (mock/validator), T08 (mock), T09, T10 (API), T11 (fault injection), T12, T13, T15 (API), and stubbed live SDK adapter signatures/retry policy.
+- **Smoke CLI checks (25 Dec 2026 IST)**:
+  - `--mock --lang od-IN`: drafted `"I need help."`, translated `"ମୋତେ ସାହାଯ୍ୟ ଦରକାର।"`, synthesized WAV (`b64_len=20328`), captioned Odia sample, matched 0 clips with all 5 Odia tokens preserved in `unsupported_spans` and `caption_only=True`, closed session cleanly.
+  - `--mock --lang hi-IN`: drafted `"I need help."`, translated `"मुझे मदद चाहिए।"`, synthesized WAV (`b64_len=16060`), captioned Hindi sample, matched 0 clips with all 10 Hindi tokens preserved in `unsupported_spans` and `caption_only=True`, closed session cleanly.
+  - `--offline`: emitted 3 explicitly labeled `offline_demo` examples (`live_recognition: false`, `live_synthesis: false`).
+- Live API latency/credits/audio playback: **Unmeasured** (no `SARVAM_API_KEY` present).
+- ISL signer / Deaf user review: **Pending Phase 3**.

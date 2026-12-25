@@ -1,0 +1,26 @@
+{
+  "version": "1.0.0",
+  "note": "20 synthetic golden test cases for manual/human review and automated contract checks (polarity, numbers, names, ambiguity, unknowns, Odia/Hindi/English).",
+  "cases": [
+    {"id": "G01", "glosses": ["I", "NEED", "HELP"], "target_lang": "od-IN", "category": "affirmative", "expected_intent": "I need help.", "must_preserve": ["help"], "human_reviewed": false},
+    {"id": "G02", "glosses": ["I", "NO", "NEED", "HELP"], "target_lang": "od-IN", "category": "negation", "expected_intent": "I do not need help.", "must_preserve": ["not", "no"], "human_reviewed": false},
+    {"id": "G03", "glosses": ["I", "NEED", "WATER", "PLEASE"], "target_lang": "hi-IN", "category": "polite_request", "expected_intent": "Please, I need water.", "must_preserve": ["water"], "human_reviewed": false},
+    {"id": "G04", "glosses": ["WHERE", "OFFICE"], "target_lang": "en-IN", "category": "question", "expected_intent": "Where is the office?", "must_preserve": ["office", "?"], "human_reviewed": false},
+    {"id": "G05", "glosses": ["I", "NEED", "FORM", "2"], "target_lang": "od-IN", "category": "number", "expected_intent": "I need form 2.", "must_preserve": ["2", "form"], "human_reviewed": false},
+    {"id": "G06", "glosses": ["OFFICE", "ROOM", "204", "WHERE"], "target_lang": "hi-IN", "category": "room_number", "expected_intent": "Where is office room 204?", "must_preserve": ["204", "office"], "human_reviewed": false},
+    {"id": "G07", "glosses": ["NAME", "AARAV", "I", "NEED", "FORM"], "target_lang": "en-IN", "category": "proper_name", "expected_intent": "My name is Aarav. I need a form.", "must_preserve": ["Aarav", "form"], "human_reviewed": false},
+    {"id": "G08", "glosses": ["NO", "FOOD", "WATER", "PLEASE"], "target_lang": "hi-IN", "category": "negation_contrast", "expected_intent": "No food, water please.", "must_preserve": ["no", "food", "water"], "human_reviewed": false},
+    {"id": "G09", "glosses": ["YES", "I", "UNDERSTAND"], "target_lang": "en-IN", "category": "affirmative_ack", "expected_intent": "Yes, I understand.", "must_preserve": ["yes"], "human_reviewed": false},
+    {"id": "G10", "glosses": ["NO", "I", "NO", "UNDERSTAND"], "target_lang": "od-IN", "category": "negation_double", "expected_intent": "No, I do not understand.", "must_preserve": ["no", "not"], "human_reviewed": false},
+    {"id": "G11", "glosses": ["THANK_YOU", "HELP"], "target_lang": "hi-IN", "category": "gratitude", "expected_intent": "Thank you for your help.", "must_preserve": ["thank", "help"], "human_reviewed": false},
+    {"id": "G12", "glosses": ["HELLO", "NAME", "MEERA", "ROOM", "105"], "target_lang": "od-IN", "category": "name_and_number", "expected_intent": "Hello, my name is Meera, room 105.", "must_preserve": ["Meera", "105"], "human_reviewed": false},
+    {"id": "G13", "glosses": ["FORM", "SUBMIT", "ROOM", "312"], "target_lang": "en-IN", "category": "number_action", "expected_intent": "Submit the form in room 312.", "must_preserve": ["312", "form"], "human_reviewed": false},
+    {"id": "G14", "glosses": ["YOU", "HELP", "I"], "target_lang": "hi-IN", "category": "role_reversal", "expected_intent": "Can you help me?", "must_preserve": ["you", "help"], "human_reviewed": false},
+    {"id": "G15", "glosses": ["I", "HELP", "YOU"], "target_lang": "hi-IN", "category": "role_direction", "expected_intent": "I will help you.", "must_preserve": ["I", "help", "you"], "human_reviewed": false},
+    {"id": "G16", "glosses": ["NEED"], "target_lang": "od-IN", "category": "ambiguous_short", "expected_intent": "Flag ambiguity: incomplete request.", "must_preserve": ["need"], "human_reviewed": false},
+    {"id": "G17", "glosses": ["YES", "NO"], "target_lang": "en-IN", "category": "contradiction", "expected_intent": "Flag contradiction: both YES and NO present.", "must_preserve": ["yes", "no"], "human_reviewed": false},
+    {"id": "G18", "glosses": ["UNKNOWN"], "target_lang": "od-IN", "category": "unknown_token", "expected_intent": "Stop for correction; reject unknown token.", "must_preserve": [], "human_reviewed": false},
+    {"id": "G19", "glosses": ["HELLO", "WATER", "NO", "PLEASE", "ROOM", "9"], "target_lang": "en-IN", "category": "mixed_negation_number", "expected_intent": "Hello, no water please, room 9.", "must_preserve": ["no", "water", "9"], "human_reviewed": false},
+    {"id": "G20", "glosses": ["I", "NEED", "OFFICE", "HELP", "PRIYA", "12"], "target_lang": "od-IN", "category": "complex_name_number", "expected_intent": "I need office help, Priya, 12.", "must_preserve": ["Priya", "12", "office", "help"], "human_reviewed": false}
+  ]
+}

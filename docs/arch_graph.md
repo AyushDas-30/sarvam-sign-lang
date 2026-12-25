@@ -1,0 +1,38 @@
+# Architecture Graph & Decisions | SignSetu
+
+Major architectural decisions for SignSetu. Updated at phase boundaries.
+
+## ADR-001: Single Frontend Stack (Phase 0)
+- **Decision**: React + TypeScript frontend communicating with a local FastAPI Python backend bound to `127.0.0.1`.
+- **Rationale**: Matches `guide.md` §3 default, cleanly separates local Python device ownership (OpenCV/MediaPipe/Sarvam key) from browser UI, and avoids maintaining two frontends.
+
+## ADR-002: Strict Mode Separation (Phase 1)
+- **Decision**: Three explicit modes returned in `GET /capabilities` and every response:
+  - `live`: requires `SARVAM_API_KEY`, `MOCK_SARVAM=false`, `OFFLINE_DEMO_MODE=false`.
+  - `mock`: deterministic zero-network fixtures (`MOCK_SARVAM=true`); fails immediately if outbound network access is attempted.
+  - `offline_demo`: curated static examples (`OFFLINE_DEMO_MODE=true`); never claims live recognition or synthesis.
+- **Rationale**: Prevents silent fallback, accidental spend, or misleading claims during demos and tests.
+
+## ADR-003: Revision-Gated Drafts & Human Confirmation (Phase 1)
+- **Decision**: Every token edit or target language change increments session `revision` and invalidates prior drafts. `POST /speak` requires `confirmed=true`, a valid `draft_id` owned by the same `session_id`, and an exact `revision` match.
+- **Rationale**: Ensures stale LLM/translation responses can never overwrite newer edits or trigger speech autonomously.
+
+## ADR-004: Privacy & Device Boundary (Phase 0–1)
+- **Decision**: Bind FastAPI to `127.0.0.1`, restrict HTTP CORS and WebSocket origins, keep `SARVAM_API_KEY` solely in Python env, disable persistent history/audio by default (`PERSIST_AUDIO=false`), never log message text/transcripts/credentials, and resolve sign clip IDs strictly server-side against `assets/sign_cards/manifest.json`.
+- **Rationale**: Protects user privacy, API credentials, and prevents LLM hallucinated clip IDs or path traversal.
+
+## Data Flow (Phase 1 Active Path)
+
+```mermaid
+flowchart LR
+    U[Manual tokens / CLI / UI] --> B[Session Buffer + Revision]
+    B --> D[Sarvam 105B Draft]
+    D --> V[Schema + Polarity/Number/Name Check]
+    V --> T[Mayura Translate if non-English]
+    T --> R[Review + Explicit Confirm]
+    R --> S[Bulbul TTS]
+    M[Short Audio WAV] --> A[Saaras STT transcribe/translate]
+    A --> C[Full Caption Display]
+    C --> K[105B Concept Map + Manifest Filter]
+    K --> L[Local Verified Clips Only]
+```

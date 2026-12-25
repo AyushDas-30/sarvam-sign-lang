@@ -1,0 +1,5 @@
+{
+  "manifest_version": "0.1.0-phase0",
+  "note": "Only rights-cleared, locally stored, human-verified sign clips may appear in `clips`. Phase 0-1 intentionally ships zero verified video clips until Phase 3 recording/verification and rights clearance.",
+  "clips": {}
+}

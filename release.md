@@ -26,24 +26,35 @@ Judges account for 90% and the leaderboard for 10%. The live FAQ reviewed on 25 
 
 Run network-free tests first, then explicit live checks. Use synthetic inputs or consented samples. Capture the commit, model version, device and outcome for each failure.
 
-| ID | Action | Expected behavior |
-|---|---|---|
-| T01 | Start with no API key in mock mode | UI and fixtures run without outbound requests. |
-| T02 | Deny camera permission or remove model | Manual selection works and the reason is visible. |
-| T03 | Hold one supported sign for three seconds | One token appears. Release, then repeat to obtain two. |
-| T04 | Scratch face, wave unrelated objects, move between signs | Ambiguous motion can be rejected. Count false tokens. No automatic speech. |
-| T05 | Hide one hand, lose shoulder tracking, mirror preview | Missing data remains finite and marked. Predictions stay stable or abstain. |
-| T06 | Edit a token during a slow draft request | Late text cannot replace the new draft or authorize speech. |
-| T07 | Compare affirmative and negative requests, names and room numbers | Preserve meaning. Flag contradictions, allow correction and require confirmation. |
-| T08 | Switch Hindi, Odia and English, then try an unsupported voice | Only tested choices play. Text remains readable when speech is unavailable. |
-| T09 | Say “Your appointment has been rescheduled to Thursday afternoon.” | Full caption is preserved. Missing concepts remain visible. No invented signs. |
-| T10 | Use silence, deny mic permission or upload malformed audio | A clear recovery action appears. No invented caption. |
-| T11 | Simulate authentication failure, rate limit, malformed JSON, timeout and TTS failure | No retry loop, no lost draft, no stale audio. |
-| T12 | Open two sessions, change voice and edit text | No cross-session playback or reused audio for changed text. |
-| T13 | Disconnect network, then select a curated example | Explicit offline label. No claims of live recognition or synthesis for recorded stages. |
-| T14 | Navigate by keyboard with audio muted | Visible focus, captions, recording status, errors and correction controls remain usable. |
-| T15 | Close session and inspect local files and requests | Devices released, temporary files cleared and no camera frames sent off device. |
-| T16 | Install from README in a clean directory | Model loads with the correct label order, example works and all links open. |
+### Phase 0 & Phase 1 test status (updated 25 Dec 2026 IST)
+
+Environment: Windows 11, Python 3.13.5 (`.venv`), `sarvamai==0.1.52`, `fastapi==0.168.5`, `pytest==9.2.0`, `MOCK_SARVAM=true` (no `SARVAM_API_KEY` present). Command: `.\.venv\Scripts\python.exe -m pytest -v` → **25 passed, 1 warning in 1.87s**.
+
+- [x] **Phase 0 · Single UI & repo structure** — Chosen React + TypeScript + local FastAPI (`127.0.0.1`); existing GitHub repo `https://github.com/AyushDas-30/sarvam-sign-lang.git` configured; `.gitignore`, `.env.example`, `requirements.txt`, `data/metadata/`, `assets/sign_cards/manifest.json`, `docs/{what_we_build,futher_features,arch_graph}.md` created and verified by `tests/test_phase0_config.py`.
+- [x] **Phase 0 · Device & SDK check** — Camera (`HP True Vision FHD Camera`), mics, and speakers detected; `sarvamai==0.1.52` signatures verified; `mediapipe 1.5.0` confirmed available on Python 3.13.
+- [ ] **Phase 0 · Live Sarvam smoke request & Indus balance check** — Pending `SARVAM_API_KEY` in local `.env`.
+- [x] **Phase 1 · Mock conversation end-to-end (offline, zero network)** — Verified via `scripts/smoke_conversation.py --mock --lang od-IN`, `--lang hi-IN`, and `--offline`.
+- [x] **Phase 1 · Live SDK adapter signature & retry-policy unit tests** — Verified via `test_live_sdk_adapter_signatures_and_bounded_retries` (stubbed SDK client).
+- [ ] **Phase 1 · Hear one real Sarvam audio response & see one real Saaras caption** — Pending `SARVAM_API_KEY` + live run (`scripts/smoke_conversation.py --live --audio reply.wav`).
+
+| ID | Action | Expected behavior | Status | Evidence (25 Dec 2026 IST) |
+|---|---|---|---|---|
+| T01 | Start with no API key in mock mode | UI and fixtures run without outbound requests. | [x] PASS (mock) | `test_t01_mock_mode_zero_outbound_network` blocked non-loopback `socket.connect` & DNS; full draft/speak/caption/concepts passed with zero outbound calls. |
+| T02 | Deny camera permission or remove model | Manual selection works and the reason is visible. | [~] PARTIAL (API pass; UI pending Phase 2) | `test_t02_missing_model_allows_manual_and_ws_reports_reason`: missing model sets `camera_recognition_available=false`, `recognizable_labels=[]`, manual `/draft` works, `WS /vision` sends `manual_selection` fallback. Browser camera denial check remains Phase 2. |
+| T03 | Hold one supported sign for three seconds | One token appears. Release, then repeat to obtain two. | [ ] PENDING (Phase 5) | Requires webcam + trained model (Phases 3–5). |
+| T04 | Scratch face, wave unrelated objects, move between signs | Ambiguous motion can be rejected. Count false tokens. No automatic speech. | [ ] PENDING (Phase 5) | Requires webcam + trained model (Phases 3–5). |
+| T05 | Hide one hand, lose shoulder tracking, mirror preview | Missing data remains finite and marked. Predictions stay stable or abstain. | [ ] PENDING (Phase 3/5) | Requires MediaPipe feature extractor (Phase 3/5). |
+| T06 | Edit a token during a slow draft request | Late text cannot replace the new draft or authorize speech. | [x] PASS (API/pipeline) | `test_t06_late_draft_rejected_after_edit`: mid-flight edit bumps revision; late draft raises `stale_revision`; language switch blocks prior draft playback. |
+| T07 | Compare affirmative and negative requests, names and room numbers | Preserve meaning. Flag contradictions, allow correction and require confirmation. | [~] PARTIAL (mock/validator pass; live 105B pending) | `test_t07_preserves_meaning_flags_issues_requires_confirmation`: negation, names (`Aarav`), room `204`, `YES`+`NO` contradiction, missing-token/polarity warnings, gloss mismatch rejection, and `confirmed=false` block verified. Live Sarvam 105B review needs API key. |
+| T08 | Switch Hindi, Odia and English, then try an unsupported voice | Only tested choices play. Text remains readable when speech is unavailable. | [~] PARTIAL (mock pass; live Bulbul audio pending) | `test_t08_languages_and_unsupported_voice`: `en-IN` bypasses translation; `hi-IN`/`od-IN` draft & mock TTS work; unsupported voice/lang return 400 while preserving readable text. Live audio listening needs API key. |
+| T09 | Say “Your appointment has been rescheduled to Thursday afternoon.” | Full caption is preserved. Missing concepts remain visible. No invented signs. | [x] PASS (mock/filter) | `test_t09_rescheduled_appointment_no_invented_signs`: caption preserved, unsupported spans reported, server-side manifest drops hallucinated clip IDs, `show_caption_only=true`. |
+| T10 | Use silence, deny mic permission or upload malformed audio | A clear recovery action appears. No invented caption. | [~] PARTIAL (API pass; browser mic denial pending Phase 2) | `test_t10_silence_and_malformed_audio_rejected`: silent WAV, empty bytes, unsupported MIME, and renamed WebM header rejected with 400 + `recovery_action` and no transcript. Browser mic permission denial remains Phase 2. |
+| T11 | Simulate authentication failure, rate limit, malformed JSON, timeout and TTS failure | No retry loop, no lost draft, no stale audio. | [x] PASS (fault injection) | `test_t11_fault_handling_no_retry_loop` (auth/credits/429/malformed JSON/timeout; 1 call each) + `test_t11_tts_and_concept_failure_preserve_text_and_caption` + bounded retry test (`429` max 2 attempts, `401` max 1 attempt). |
+| T12 | Open two sessions, change voice and edit text | No cross-session playback or reused audio for changed text. | [x] PASS (API/cache) | `test_t12_session_isolation_and_audio_cache_keys`: cross-session `/speak` returns 404; identical session repeat hits cache; voice change, text override, and session `s2` all miss cache. |
+| T13 | Disconnect network, then select a curated example | Explicit offline label. No claims of live recognition or synthesis for recorded stages. | [x] PASS (offline mode) | `test_t13_offline_demo_mode_labels_and_blocks_live`: `GET /offline-examples` returns `mode=offline_demo`, `live_recognition=false`, `live_synthesis=false`, disclaimers; `/draft` returns 503 `offline_demo_mode`. |
+| T14 | Navigate by keyboard with audio muted | Visible focus, captions, recording status, errors and correction controls remain usable. | [ ] PENDING (Phase 2/6) | Requires React + TypeScript frontend (Phase 2). |
+| T15 | Close session and inspect local files and requests | Devices released, temporary files cleared and no camera frames sent off device. | [~] PARTIAL (API/temp/log pass; camera release pending Phase 5) | `test_t15_session_teardown_and_safe_telemetry`: `DELETE /session` removes temp dir, clears drafts/caches, invalidates old draft, keeps private name out of `usage_log`. Real camera release check remains Phase 5. |
+| T16 | Install from README in a clean directory | Model loads with the correct label order, example works and all links open. | [ ] PENDING (Phase 6/7) | Full clean-checkout rehearsal scheduled for Phase 6–7. |
 
 ### Measurements to enter in the build log
 
