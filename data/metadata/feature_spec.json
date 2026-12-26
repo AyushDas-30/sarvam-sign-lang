@@ -1,0 +1,32 @@
+{
+  "feature_version": "1.0.0",
+  "window_steps": 30,
+  "default_window_duration_seconds": 1.0,
+  "per_step_dim": 142,
+  "tensor_shape": [30, 142],
+  "pooled_forest_dim": 710,
+  "coordinate_units": "aspect_scaled_pixels (x * width, y * height, z * width)",
+  "mirroring_policy": "Flip X coordinates (1.0 - x) when mirrored=true while keeping anatomical left/right slots stable.",
+  "slices": {
+    "left_hand_xyz": {"start": 0, "end": 63, "dim": 63, "normalization": "wrist-relative XYZ divided by palm scale (wrist->middle MCP)"},
+    "right_hand_xyz": {"start": 63, "end": 126, "dim": 63, "normalization": "wrist-relative XYZ divided by palm scale (wrist->middle MCP)"},
+    "wrist_xy_rel_shoulder_mid": {"start": 126, "end": 130, "dim": 4, "normalization": "left/right wrist XY relative to shoulder midpoint, divided by shoulder width"},
+    "elbow_xy_rel_shoulder": {"start": 130, "end": 134, "dim": 4, "normalization": "left/right elbow XY relative to own shoulder, divided by shoulder width"},
+    "wrist_xy_velocity": {"start": 134, "end": 138, "dim": 4, "normalization": "delta of normalized wrist XY divided by delta timestamp; reset to 0 after gap"},
+    "inter_wrist_distance": {"start": 138, "end": 139, "dim": 1, "normalization": "Euclidean XY distance between wrists in shoulder widths"},
+    "validity_flags": {"start": 139, "end": 142, "dim": 3, "normalization": "[left_hand_valid, right_hand_valid, torso_valid] in {0.0, 1.0}"}
+  },
+  "guards": {
+    "min_palm_scale_px": 5.0,
+    "min_shoulder_width_px": 20.0,
+    "max_velocity_gap_seconds": 0.25,
+    "min_valid_frames": 3,
+    "min_valid_frame_ratio": 0.3,
+    "finite_only": true,
+    "zero_invalid_slots": true
+  },
+  "forest_pooling": {
+    "order": ["mean", "std", "early_mean_0_10", "middle_mean_10_20", "late_mean_20_30"],
+    "dim": 710
+  }
+}

@@ -1,0 +1,87 @@
+{
+  "report_type": "synthetic_pipeline_dry_run",
+  "disclaimer": "Synthetic dry-run ONLY \u2014 verifies feature shapes, masks, and disjoint splits. NOT real human ISL data and NOT included in model training or accuracy claims.",
+  "feature_version": "1.0.0",
+  "expected_shape": [
+    30,
+    142
+  ],
+  "total_input_records": 36,
+  "valid_records": 36,
+  "invalid_or_rejected_count": 0,
+  "invalid_samples": [],
+  "all_samples_valid": true,
+  "split_summary": {
+    "strategy": "signer_disjoint_3way",
+    "unseen_signer_eval_available": true,
+    "unseen_signer_note": "Test split contains only signers unseen during training.",
+    "splits": {
+      "train": {
+        "clip_count": 12,
+        "recording_count": 12,
+        "signers": [
+          "SYN_S01"
+        ],
+        "sessions": [
+          "SYN_S01:sess01",
+          "SYN_S01:sess02"
+        ],
+        "class_counts": {
+          "BACKGROUND": 2,
+          "HELP": 2,
+          "I": 2,
+          "NEED": 2,
+          "NO": 2,
+          "YES": 2
+        }
+      },
+      "val": {
+        "clip_count": 12,
+        "recording_count": 12,
+        "signers": [
+          "SYN_S02"
+        ],
+        "sessions": [
+          "SYN_S02:sess01",
+          "SYN_S02:sess02"
+        ],
+        "class_counts": {
+          "BACKGROUND": 2,
+          "HELP": 2,
+          "I": 2,
+          "NEED": 2,
+          "NO": 2,
+          "YES": 2
+        }
+      },
+      "test": {
+        "clip_count": 12,
+        "recording_count": 12,
+        "signers": [
+          "SYN_S03"
+        ],
+        "sessions": [
+          "SYN_S03:sess01",
+          "SYN_S03:sess02"
+        ],
+        "class_counts": {
+          "BACKGROUND": 2,
+          "HELP": 2,
+          "I": 2,
+          "NEED": 2,
+          "NO": 2,
+          "YES": 2
+        }
+      }
+    },
+    "disjoint_checks": {
+      "zero_recording_leakage": true,
+      "overlapping_recordings": [],
+      "zero_test_signer_leakage": true,
+      "overlapping_test_signers": [],
+      "val_signers_disjoint_from_train": true,
+      "overlapping_val_signers": []
+    },
+    "warnings": []
+  }
+}

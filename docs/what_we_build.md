@@ -60,3 +60,26 @@ Measured results, phase status, and blockers. Dates in IST. Leave unmeasured val
   - `npm --prefix frontend run build` (`tsc -b && vite build`): passed in `710ms` (`dist/index.html 0.80 kB`, `dist/assets/index-CjWnyRf2.css 12.46 kB`, `dist/assets/index-BzMg4GiJ.js 280.25 kB`).
   - Python `py_compile` passed on `src/app/main.py` and `tests/test_phase2_sign_clips.py`; **pytest was not re-run on this machine** because no `.venv` with `fastapi`/`pytest` is installed in this workspace checkout (run `.\.venv\Scripts\python.exe -m pytest -v` once `.venv` is restored).
   - Live browser audio/mic hardware exchange & live Sarvam API playback: **Unmeasured** (pending `.venv` + `SARVAM_API_KEY`).
+
+## Phase 3 · Data — Status (26 Dec 2026)
+
+- **Dependencies installed & pinned in `requirements.txt`**: `numpy==2.5.5`, `opencv-python==5.1.0.95`, `mediapipe==1.5.0`.
+  - **Important compatibility finding**: `mediapipe==1.5.0` on Python 3.13 exposes **`mp.tasks`** only (`has solutions: False, has tasks: True`). `src/vision/extractor.py` supports `mp.tasks` (`HandLandmarker` + `PoseLandmarker`) with local `.task` bundles stored in gitignored `models/mediapipe/` via `scripts/download_mediapipe_models.py` (and retains legacy `mp.solutions` fallback for older installs).
+- **Camera probe finding**: Windows MSMF backend opened camera index 0 (`HP True Vision FHD Camera`) then returned read error `-1072873822` (common when privacy shutter/permission blocks capture or DSHOW is needed). `record_clip_from_camera` supports `--camera-backend auto|dshow|msmf` with clean `release()` in `finally`.
+- **Implemented Phase 3 modules & metadata**:
+  - `data/metadata/feature_spec.json` and `data/metadata/recordings_template.json` (public-safe schemas; no PII or real consent forms committed).
+  - `src/vision/metadata.py`: `RecordingMetadata` with email/PII rejection, safe relative paths, and consent/synthetic training gates (`validate_ready_for_training`).
+  - `src/vision/features.py`: shared `(30, 142)` feature extractor (`FEATURE_VERSION = "1.0.0"`) with aspect-scaled pixels, palm/shoulder normalization with tiny-denominator guards, mirrored-preview X-flip preserving anatomical left/right slots, timestamp-based velocity reset across gaps, validity-aware interpolation so dropped frames never blend toward zero, zeroing of invalid slots, finite-only guarantee, low-evidence window rejection, and `(710,)` Random Forest pooling.
+  - `src/vision/extractor.py`: local MediaPipe wrapper (`mp.tasks` + legacy `mp.solutions`).
+  - `src/vision/recorder.py`, `scripts/record_pilot.py`, `scripts/replay_sample.py`, `scripts/prepare_dataset.py`, `scripts/download_mediapipe_models.py`.
+  - `src/ml/splits.py`: signer-disjoint splitting (`signer_disjoint_3way`, `signer_holdout_2way_session_val`, `session_holdout_1signer` marking unseen-signer eval **UNAVAILABLE**) keeping all `recording_id` derivatives together.
+- **Automated verification (26 Dec 2026 IST)**:
+  - `.\.venv\Scripts\python.exe -m pytest -v` → **42 passed, 1 warning in 3.18s** (Phases 0, 1, 2 `test_phase2_sign_clips.py`, and Phase 3 `test_phase3_features.py` + `test_phase3_splits.py`).
+  - `scripts/replay_sample.py --synthetic-dry-run` → all 6 classes verified `shape=[30, 142]`, `all_finite=true`, `masks_zeroed_ok=true`, including hidden left hand (`YES`).
+  - `scripts/prepare_dataset.py --synthetic-dry-run` → 36 synthetic clips across 3 synthetic signers split cleanly (`signer_disjoint_3way`, zero leakage); report saved to `models/reports/phase3_synthetic_dryrun_report.json` (explicitly labeled synthetic dry-run only).
+  - **Real MediaPipe Tasks smoke test (26 Dec 2026 IST)**: downloaded `hand_landmarker.task` (7.46 MB) and `pose_landmarker_lite.task` (5.51 MB) into gitignored `models/mediapipe/`; initialized `MediaPipeLandmarkExtractor` (`backend: tasks`), ran `process_bgr` on a `480×640` BGR frame → `vec_shape: (142,) finite: True flags: [0.0, 0.0, 0.0]`, closed cleanly.
+  - **Phase 2 backend test verification**: `tests/test_phase2_sign_clips.py` now ran and passed inside the 42-test suite.
+- **Real human data status (still pending)**:
+  - Pilot human ISL recordings (`I`, `NEED`, `HELP`, `YES`, `NO` + `BACKGROUND` subtypes): **0 recorded yet** (require signer verification, private consent in `data/private/`, and physical webcam capture via `scripts/record_pilot.py`).
+  - Rights-cleared reference clips in `assets/sign_cards/manifest.json`: **0 yet**.
+  - Unseen-signer data & fluent ISL signer review: **Unmeasured / Pending**.

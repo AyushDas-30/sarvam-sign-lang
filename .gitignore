@@ -42,6 +42,8 @@ logs/
 # Model weights (publish only cleared weights via release)
 models/current/
 models/checkpoints/
+models/mediapipe/
+*.task
 *.pkl
 *.joblib
 *.pt

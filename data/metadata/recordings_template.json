@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0.0",
+  "note": "Public-safe recording metadata template. Store real raw clips in data/raw/ and private consent forms in data/private/ (both gitignored). Never add participant names, emails, or phone numbers here.",
+  "allowed_classes": ["I", "NEED", "HELP", "YES", "NO", "BACKGROUND"],
+  "background_subtypes": ["idle", "random_movement", "unrelated_gesture", "transition", "partial_hands"],
+  "example_record": {
+    "clip_id": "S01_sess01_HELP_001",
+    "recording_id": "S01_sess01_HELP_001",
+    "label": "HELP",
+    "background_subtype": null,
+    "signer_id": "S01",
+    "session_id": "sess01",
+    "reference_source": "Pending fluent ISL signer verification",
+    "variant": "standard_pending_review",
+    "reviewer": null,
+    "orientation": "front",
+    "lighting": "indoor_even",
+    "fps": 30.0,
+    "frame_width": 640,
+    "frame_height": 480,
+    "mirrored_preview": true,
+    "duration_seconds": 1.0,
+    "frame_count": 30,
+    "training_consent_recorded": false,
+    "public_clip_rights_cleared": false,
+    "weight_redistribution_cleared": false,
+    "feature_version": "1.0.0",
+    "feature_file": null,
+    "raw_file": null,
+    "notes": "Template only — not a real recording."
+  }
+}

@@ -37,6 +37,10 @@ flowchart LR
     K --> L[Local Verified Clips Only]
 ```
 
+## ADR-005: Shared `(30, 142)` Feature Contract & MediaPipe Tasks API (Phase 3)
+- **Decision**: All recording, training, and live inference share `src/vision/features.py` (`feature_version="1.0.0"`, tensor `(30, 142)`, pooled RF vector `(710,)`). Raw MediaPipe extraction lives behind `src/vision/extractor.py` supporting `mediapipe==1.5.0`'s `mp.tasks` API (local `.task` bundles in gitignored `models/mediapipe/`) and legacy `mp.solutions`.
+- **Rationale**: Prevents train/serve skew, keeps frames strictly on-device, guarantees finite masked tensors across dropouts and mirrored previews, and separates synthetic pipeline verification from real consented human recordings.
+
 ## ADR-005: Browser-Side PCM WAV Capture & Clip Serving (Phase 2)
 - **Decision**: Capture push-to-talk microphone audio in the browser via Web Audio API and encode genuine 16 kHz mono 16-bit PCM WAV buffers (decoding uploaded non-WAV files via `AudioContext.decodeAudioData` instead of renaming containers). Serve local verified clips strictly through `GET /sign-clips/{clip_id}` after manifest rights-clearance and `relative_to` containment checks.
 - **Rationale**: Eliminates any `ffmpeg` requirement on Windows while preserving strict backend `RIFF`/`WAVE` validation and preventing path traversal or unverified clip exposure.
