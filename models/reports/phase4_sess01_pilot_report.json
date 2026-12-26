@@ -1,0 +1,338 @@
+{
+  "report_type": "real_phase4_baseline",
+  "disclaimer": "Real baseline metrics on consented recordings. Keep val and test splits strictly separate.",
+  "model_type": "random_forest_baseline",
+  "bundle_version": "0.1.0-sess01-pilot",
+  "feature_version": "1.0.0",
+  "augmentations_per_train_clip": 2,
+  "train_rows_after_augmentation": 84,
+  "labels_order": [
+    "BACKGROUND",
+    "HELP",
+    "I",
+    "NEED",
+    "NO",
+    "YES"
+  ],
+  "split_summary": {
+    "strategy": "session_holdout_1signer",
+    "unseen_signer_eval_available": false,
+    "unseen_signer_note": "Unavailable \u2014 only one signer present; results reflect session holdout only.",
+    "splits": {
+      "train": {
+        "clip_count": 28,
+        "recording_count": 28,
+        "signers": [
+          "S01"
+        ],
+        "sessions": [
+          "S01:sess01"
+        ],
+        "class_counts": {
+          "BACKGROUND": 1,
+          "HELP": 6,
+          "I": 4,
+          "NEED": 4,
+          "NO": 9,
+          "YES": 4
+        }
+      },
+      "val": {
+        "clip_count": 10,
+        "recording_count": 10,
+        "signers": [
+          "S01"
+        ],
+        "sessions": [
+          "S01:sess01"
+        ],
+        "class_counts": {
+          "BACKGROUND": 1,
+          "HELP": 2,
+          "I": 1,
+          "NEED": 2,
+          "NO": 3,
+          "YES": 1
+        }
+      },
+      "test": {
+        "clip_count": 13,
+        "recording_count": 13,
+        "signers": [
+          "S01"
+        ],
+        "sessions": [
+          "S01:sess01"
+        ],
+        "class_counts": {
+          "BACKGROUND": 1,
+          "HELP": 3,
+          "I": 2,
+          "NEED": 2,
+          "NO": 3,
+          "YES": 2
+        }
+      }
+    },
+    "disjoint_checks": {
+      "zero_recording_leakage": true,
+      "overlapping_recordings": [],
+      "zero_test_signer_leakage": false,
+      "overlapping_test_signers": [
+        "S01"
+      ],
+      "val_signers_disjoint_from_train": false,
+      "overlapping_val_signers": [
+        "S01"
+      ]
+    },
+    "warnings": [
+      "Single signer 'S01' with 1 session: class-stratified recording-level holdout only.",
+      "Unseen-signer performance is UNAVAILABLE with only one signer. Do not report this split as unseen-signer generalization."
+    ]
+  },
+  "threshold_tuning": {
+    "tuned": true,
+    "objective_score": 0.61,
+    "positive_macro_f1": 0.4,
+    "unknown_rejection_rate": 1.0,
+    "min_confidence": 0.45,
+    "min_margin": 0.05
+  },
+  "validation_metrics": {
+    "sample_count": 10,
+    "labels_order": [
+      "BACKGROUND",
+      "HELP",
+      "I",
+      "NEED",
+      "NO",
+      "YES"
+    ],
+    "raw_top1_accuracy": 0.6,
+    "raw_top3_accuracy": 0.9,
+    "raw_macro_f1": 0.4048,
+    "per_class": {
+      "BACKGROUND": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 1
+      },
+      "HELP": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 2
+      },
+      "I": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 1
+      },
+      "NEED": {
+        "precision": 0.4,
+        "recall": 1.0,
+        "f1": 0.5714,
+        "support": 2
+      },
+      "NO": {
+        "precision": 0.75,
+        "recall": 1.0,
+        "f1": 0.8571,
+        "support": 3
+      },
+      "YES": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 1
+      }
+    },
+    "confusion_matrix_raw": [
+      [
+        0,
+        0,
+        0,
+        0,
+        1,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        2,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        2,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        3,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        1,
+        0,
+        0
+      ]
+    ],
+    "rejection_gated": {
+      "thresholds": {
+        "min_confidence": 0.45,
+        "min_margin": 0.05,
+        "background_label": "BACKGROUND"
+      },
+      "background_trials": 1,
+      "background_rejected": 1,
+      "unknown_rejection_rate": 1.0,
+      "positive_trials": 9,
+      "positive_accepted_correct": 5,
+      "positive_correct_rate": 0.5556,
+      "positive_false_rejections": 4
+    },
+    "calibration_note": "Random Forest probabilities are uncalibrated vote fractions. Thresholds were tuned on validation data; consider Platt/isotonic calibration once larger multi-signer datasets are collected."
+  },
+  "final_test_metrics": {
+    "sample_count": 13,
+    "labels_order": [
+      "BACKGROUND",
+      "HELP",
+      "I",
+      "NEED",
+      "NO",
+      "YES"
+    ],
+    "raw_top1_accuracy": 0.5385,
+    "raw_top3_accuracy": 0.8462,
+    "raw_macro_f1": 0.4397,
+    "per_class": {
+      "BACKGROUND": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 1
+      },
+      "HELP": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 3
+      },
+      "I": {
+        "precision": 0.3333,
+        "recall": 0.5,
+        "f1": 0.4,
+        "support": 2
+      },
+      "NEED": {
+        "precision": 0.4,
+        "recall": 1.0,
+        "f1": 0.5714,
+        "support": 2
+      },
+      "NO": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 3
+      },
+      "YES": {
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.6667,
+        "support": 2
+      }
+    },
+    "confusion_matrix_raw": [
+      [
+        0,
+        0,
+        1,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1,
+        2,
+        0,
+        0
+      ],
+      [
+        0,
+        1,
+        1,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        2,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        3,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        1,
+        0,
+        1
+      ]
+    ],
+    "rejection_gated": {
+      "thresholds": {
+        "min_confidence": 0.45,
+        "min_margin": 0.05,
+        "background_label": "BACKGROUND"
+      },
+      "background_trials": 1,
+      "background_rejected": 1,
+      "unknown_rejection_rate": 1.0,
+      "positive_trials": 12,
+      "positive_accepted_correct": 5,
+      "positive_correct_rate": 0.4167,
+      "positive_false_rejections": 5
+    },
+    "calibration_note": "Random Forest probabilities are uncalibrated vote fractions. Thresholds were tuned on validation data; consider Platt/isotonic calibration once larger multi-signer datasets are collected."
+  },
+  "temporal_alternative_decision": "PyTorch GRU / 1D CNN deferred until real human pilot confusion matrix shows sequence or direction errors dominating the Random Forest baseline.",
+  "bundle_reload_verified": true
+}

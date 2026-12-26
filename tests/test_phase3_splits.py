@@ -109,6 +109,21 @@ def test_split_1_signer_marks_unseen_unavailable() -> None:
     assert verify_split_disjointness(split)["zero_recording_leakage"] is True
 
 
+def test_split_1_signer_single_session_is_class_stratified() -> None:
+    records = [
+        _rec(f"S01_sess01_{lbl}_{i:02d}", f"S01_sess01_{lbl}_{i:02d}", lbl, "S01", "sess01")
+        for lbl in PILOT_LABELS
+        for i in range(5)
+    ]
+    split = split_by_signer(records)
+    assert split.strategy == "session_holdout_1signer"
+    assert split.unseen_signer_eval_available is False
+    assert {r.label for r in split.train} == set(PILOT_LABELS)
+    assert {r.label for r in split.val} == set(PILOT_LABELS)
+    assert {r.label for r in split.test} == set(PILOT_LABELS)
+    assert verify_split_disjointness(split)["zero_recording_leakage"] is True
+
+
 def test_npz_save_load_and_inspect_roundtrip(tmp_path: Path) -> None:
     frames = make_synthetic_frame_sequence("HELP", num_frames=30, hide_right_hand=True, seed=11)
     res = extract_window_features(frames)

@@ -93,7 +93,28 @@ Measured results, phase status, and blockers. Dates in IST. Leave unmeasured val
   - `.\.venv\Scripts\python.exe -m pytest -v` → **48 passed** (Phases 0–4, including `test_phase4_ml.py` covering augmentation, RF train/tune/eval/bundle round-trip, incompatible-bundle rejections, `T03` hold-release-repeat decision logic, and `T04` noise rejection + no auto-speech).
   - `scripts/train_baseline.py --synthetic-dry-run` → exited 0; 108 synthetic clips across 3 synthetic signers (`signer_disjoint_3way`, zero leakage); report saved to `models/reports/phase4_synthetic_dryrun_report.json` (explicitly labeled synthetic dry-run only — **not** deployed to `models/current/` and **not** counted as real ISL accuracy).
 - **Real recognition metrics**: **Unmeasured** (awaiting consented Phase 3 pilot recordings). `GET /capabilities` remains `camera_recognition_available: false` until a real non-synthetic bundle is installed in `models/current/`.
-- **Real human data status (still pending)**:
-  - Pilot human ISL recordings (`I`, `NEED`, `HELP`, `YES`, `NO` + `BACKGROUND` subtypes): **0 recorded yet** (require signer verification, private consent in `data/private/`, and physical webcam capture via `scripts/record_pilot.py`).
-  - Rights-cleared reference clips in `assets/sign_cards/manifest.json`: **0 yet**.
-  - Unseen-signer data & fluent ISL signer review: **Unmeasured / Pending**.
+- **Real human pilot recording & first honest baseline (26 Dec 2026 IST)**:
+  - Recreated local `.venv` from `requirements.txt` and downloaded `hand_landmarker.task` (7.46 MB) + `pose_landmarker_lite.task` (5.51 MB) into gitignored `models/mediapipe/`.
+  - Live webcam probe (`scripts/record_pilot.py --probe-camera` outside sandbox): `index=0` opened and delivered `640×480` frames on `dshow`, `msmf`, and `default` (`Recommended: --camera 0 --camera-backend dshow`); indices `1` and `2` not present.
+  - Hardened `src/vision/recorder.py` and `scripts/record_pilot.py`: `auto` prefers `dshow` and verifies actual frame reads before accepting a backend (preventing MSMF `-1072873822` silent hangs), aborts cleanly after consecutive read failures without saving empty clips, runs MediaPipe on **unflipped** frames (`mirrored=False`) while mirroring only the preview window, and adds `--probe-camera` + `--count` batch recording.
+  - Fixed split bugs in `src/ml/splits.py` (single-session fallback now stratifies per class instead of slicing alphabetically by `clip_id`) and `scripts/train_baseline.py` (filter accepted valid windows *before* splitting so classes don't vanish from val/test).
+  - `.\.venv\Scripts\python.exe -m pytest -q` → **53 passed, 1 warning in 5.13s**.
+  - **Recorded `S01` dataset (161 clips total; 106 accepted, 55 low-evidence rejected)**:
+    - `S01/sess01` (111 total, 64 accepted): `BACKGROUND` 36 (16 accepted: `random_movement` 6, `unrelated_gesture` 9, `transition` 1, `idle` 0, `partial_hands` 0; avg 17.8 FPS on accepted), `HELP` 15 (11), `I` 15 (7), `NEED` 15 (8), `NO` 15 (15), `YES` 15 (7).
+    - `S01/sess02` (50 total, 42 accepted): `HELP` 10 (8), `I` 10 (9), `NEED` 10 (8), `NO` 10 (7), `YES` 10 (10), `BACKGROUND` 0.
+    - Note: `sess01` positives averaged `7.5–15 FPS` while `sess02` positives improved to `15–18.7 FPS`.
+  - **Real session-holdout baseline (`models/reports/phase4_baseline_report.json`, saved to gitignored `models/current/` as `0.1.0-s01-pilot`)**:
+    - Strategy: `session_holdout_1signer` (`train=64` from `sess01`, `val=0`, `test=42` from `sess02`, zero recording leakage, **`unseen_signer_eval_available: false`**).
+    - Raw test (`n=42`): top-1 **0.5476** (23/42), **top-3 0.9524 (40/42)**, Macro-F1 **0.4243**.
+      - `NEED`: F1 **0.9412** (8/8 recall)
+      - `HELP`: F1 **0.7000** (7/8 recall)
+      - `NO`: F1 **0.5714** (6/7 recall)
+      - `I`: F1 **0.3333** (2/9 recall — confused 5× with `HELP`, 2× with `BACKGROUND`; `L` validity shifted `0.32 → 0.74` across sessions)
+      - `YES`: F1 **0.0000** (0/10 recall — confused 8× with `NO`, 1× `I`, 1× `BACKGROUND`; `NO` had 15 vs `YES` 7 clips in `sess01` at 7.5 FPS)
+    - Rejection-gated test: `val` was empty (`sess02` had 0 `BACKGROUND`), so thresholds fell back to untuned defaults (`min_confidence=0.75`, `min_margin=0.15`), accepting only 6/42 positives (35 false rejections).
+  - **Next steps / blockers**:
+    - Wire **Phase 5 (`WS /vision` live camera + `GestureDecisionEngine`)** into the React + Vite frontend so live top-3/confidence/release can be tested end-to-end.
+    - Add `BACKGROUND` + validation session (`sess03` or `S02` second signer) so threshold tuning isn't stuck on default `0.75` and unseen-signer eval becomes available.
+    - Run live Sarvam verification (`SARVAM_API_KEY` + `scripts/smoke_conversation.py --live`).
+    - Rights-cleared reference clips in `assets/sign_cards/manifest.json`: **0 yet**.
+    - Fluent ISL signer review: **Pending**.

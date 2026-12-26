@@ -212,21 +212,30 @@ def split_by_signer(
                 "no separate validation session available."
             )
         else:
-            # Single session -> deterministic recording holdout only.
-            n = len(all_rids)
-            if n >= 3:
-                t_cut = max(1, int(n * 0.6))
-                v_cut = max(t_cut + 1, int(n * 0.8))
-                _add_rids(all_rids[:t_cut], train)
-                _add_rids(all_rids[t_cut:v_cut], val)
-                _add_rids(all_rids[v_cut:], test)
-            elif n == 2:
-                _add_rids([all_rids[0]], train)
-                _add_rids([all_rids[1]], test)
-            else:
-                _add_rids(all_rids, train)
+            # Single session -> deterministic class-stratified recording holdout (groups kept intact).
+            by_label: dict[str, list[str]] = defaultdict(list)
+            for rid in all_rids:
+                lbl = by_recording[rid][0].label
+                by_label[lbl].append(rid)
+
+            for lbl in sorted(by_label):
+                rids = sorted(by_label[lbl])
+                m = len(rids)
+                if m >= 3:
+                    t_cut = max(1, int(m * 0.6))
+                    v_cut = max(t_cut + 1, int(m * 0.8))
+                    if v_cut >= m:
+                        v_cut = m - 1
+                    _add_rids(rids[:t_cut], train)
+                    _add_rids(rids[t_cut:v_cut], val)
+                    _add_rids(rids[v_cut:], test)
+                elif m == 2:
+                    _add_rids([rids[0]], train)
+                    _add_rids([rids[1]], test)
+                else:
+                    _add_rids(rids, train)
             warnings.append(
-                f"Single signer '{only_signer}' with 1 session: recording-level holdout only."
+                f"Single signer '{only_signer}' with 1 session: class-stratified recording-level holdout only."
             )
 
         warnings.append(

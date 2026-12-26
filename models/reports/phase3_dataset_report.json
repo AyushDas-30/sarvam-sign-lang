@@ -1,0 +1,298 @@
+{
+  "report_type": "recorded_phase3_dataset",
+  "disclaimer": "Aggregate statistics for consented recordings. Raw media and consent forms stay private.",
+  "feature_version": "1.0.0",
+  "expected_shape": [
+    30,
+    142
+  ],
+  "total_input_records": 161,
+  "valid_records": 106,
+  "invalid_or_rejected_count": 55,
+  "invalid_samples": [
+    {
+      "clip_id": "S01_sess01_I_20261226_142422_250",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_I_20261226_142425_022",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_I_20261226_142427_821",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_I_20261226_142441_848",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_I_20261226_142444_695",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_I_20261226_142453_138",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_I_20261226_142455_936",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_I_20261226_142501_543",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_NEED_20261226_142508_571",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_NEED_20261226_142511_337",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_NEED_20261226_142516_944",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_NEED_20261226_142519_738",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_NEED_20261226_142522_532",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_NEED_20261226_142525_416",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_NEED_20261226_142539_442",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_HELP_20261226_142555_097",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_HELP_20261226_142603_569",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_HELP_20261226_142614_783",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_HELP_20261226_142617_597",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_YES_20261226_142641_755",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_YES_20261226_142650_177",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_YES_20261226_142653_017",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_YES_20261226_142655_802",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_YES_20261226_142658_624",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_YES_20261226_142701_410",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_YES_20261226_142704_231",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_YES_20261226_142709_798",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175027_250",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175030_039",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175032_795",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175035_547",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175042_796",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175045_540",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175051_043",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175100_382",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175103_141",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175105_906",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175112_533",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175115_281",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175118_027",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175136_215",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175139_000",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175141_724",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175144_465",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175614_653",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175625_625",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess01_BACKGROUND_20261226_175628_356",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess02_I_20261226_175801_658",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess02_NEED_20261226_175822_375",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess02_NEED_20261226_175839_193",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess02_HELP_20261226_175845_993",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess02_HELP_20261226_175900_027",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess02_NO_20261226_175949_597",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess02_NO_20261226_175952_355",
+      "reason": "rejected_low_evidence"
+    },
+    {
+      "clip_id": "S01_sess02_NO_20261226_175955_165",
+      "reason": "rejected_low_evidence"
+    }
+  ],
+  "all_samples_valid": false,
+  "split_summary": {
+    "strategy": "session_holdout_1signer",
+    "unseen_signer_eval_available": false,
+    "unseen_signer_note": "Unavailable \u2014 only one signer present; results reflect session holdout only.",
+    "splits": {
+      "train": {
+        "clip_count": 64,
+        "recording_count": 64,
+        "signers": [
+          "S01"
+        ],
+        "sessions": [
+          "S01:sess01"
+        ],
+        "class_counts": {
+          "BACKGROUND": 16,
+          "HELP": 11,
+          "I": 7,
+          "NEED": 8,
+          "NO": 15,
+          "YES": 7
+        }
+      },
+      "val": {
+        "clip_count": 0,
+        "recording_count": 0,
+        "signers": [],
+        "sessions": [],
+        "class_counts": {}
+      },
+      "test": {
+        "clip_count": 42,
+        "recording_count": 42,
+        "signers": [
+          "S01"
+        ],
+        "sessions": [
+          "S01:sess02"
+        ],
+        "class_counts": {
+          "HELP": 8,
+          "I": 9,
+          "NEED": 8,
+          "NO": 7,
+          "YES": 10
+        }
+      }
+    },
+    "disjoint_checks": {
+      "zero_recording_leakage": true,
+      "overlapping_recordings": [],
+      "zero_test_signer_leakage": false,
+      "overlapping_test_signers": [
+        "S01"
+      ],
+      "val_signers_disjoint_from_train": true,
+      "overlapping_val_signers": []
+    },
+    "warnings": [
+      "Single signer 'S01' with 2 sessions: test uses session 'sess02'; no separate validation session available.",
+      "Unseen-signer performance is UNAVAILABLE with only one signer. Do not report this split as unseen-signer generalization."
+    ]
+  }
+}

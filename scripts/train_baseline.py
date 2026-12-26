@@ -93,6 +93,21 @@ def _make_synthetic_pilot(tmp_dir: Path) -> tuple[list[RecordingMetadata], Path]
     return records, tmp_dir
 
 
+def _filter_valid_records(records: list[RecordingMetadata], landmarks_dir: Path) -> list[RecordingMetadata]:
+    valid: list[RecordingMetadata] = []
+    for rec in records:
+        if not rec.feature_file:
+            continue
+        npz_path = landmarks_dir / rec.feature_file
+        if not npz_path.is_file():
+            continue
+        sample = load_feature_npz(npz_path)
+        info = inspect_feature_sample(sample)
+        if info["shape_ok"] and info["all_finite"] and info["masks_zeroed_ok"] and info["accepted"]:
+            valid.append(rec)
+    return valid
+
+
 def _load_windows(records: list[RecordingMetadata], landmarks_dir: Path) -> tuple[list[np.ndarray], list[str]]:
     windows: list[np.ndarray] = []
     labels: list[str] = []
@@ -119,7 +134,10 @@ def run_training_pipeline(
     n_estimators: int = 200,
     bundle_version: str = "0.1.0",
 ) -> dict[str, Any]:
-    split = split_by_signer(records)
+    valid_records = _filter_valid_records(records, landmarks_dir)
+    if not valid_records:
+        raise RuntimeError("Dataset has zero valid accepted feature windows.")
+    split = split_by_signer(valid_records)
     train_w, train_y = _load_windows(split.train, landmarks_dir)
     val_w, val_y = _load_windows(split.val, landmarks_dir)
     test_w, test_y = _load_windows(split.test, landmarks_dir)
