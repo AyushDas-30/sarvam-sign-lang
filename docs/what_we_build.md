@@ -79,6 +79,20 @@ Measured results, phase status, and blockers. Dates in IST. Leave unmeasured val
   - `scripts/prepare_dataset.py --synthetic-dry-run` → 36 synthetic clips across 3 synthetic signers split cleanly (`signer_disjoint_3way`, zero leakage); report saved to `models/reports/phase3_synthetic_dryrun_report.json` (explicitly labeled synthetic dry-run only).
   - **Real MediaPipe Tasks smoke test (26 Dec 2026 IST)**: downloaded `hand_landmarker.task` (7.46 MB) and `pose_landmarker_lite.task` (5.51 MB) into gitignored `models/mediapipe/`; initialized `MediaPipeLandmarkExtractor` (`backend: tasks`), ran `process_bgr` on a `480×640` BGR frame → `vec_shape: (142,) finite: True flags: [0.0, 0.0, 0.0]`, closed cleanly.
   - **Phase 2 backend test verification**: `tests/test_phase2_sign_clips.py` now ran and passed inside the 42-test suite.
+
+## Phase 4 · Recognition — Status (26 Dec 2026)
+
+- **Dependencies installed & pinned in `requirements.txt`**: `scikit-learn==1.10.0`, `joblib==1.6.0` (plus `scipy==1.18.1`).
+- **Implemented Phase 4 modules**:
+  - `src/ml/bundle.py`: versioned model bundle save/load (`model.joblib` + `metadata.json` with `bundle_version`, `labels`, `feature_version`, `window_steps`, `forest_feature_dim`, `thresholds`, dependency versions, `is_synthetic_smoke_bundle`, aggregate report). Refuses incompatible feature/shape/label-order bundles, path traversal, and synthetic bundles when `allow_synthetic=False`.
+  - `src/ml/train.py`: balanced Random Forest baseline (`n_jobs=1` for predictable RAM), training-only modest speed-jitter + Gaussian noise augmentation (never mirroring, invalid masks kept strictly zeroed), validation-only confidence & margin grid tuning, separate validation & final test metrics (Macro-F1, per-class precision/recall, top-1, top-3, confusion matrix, unknown/background rejection rate).
+  - `src/ml/decision.py`: `GestureDecisionEngine` (`Idle` → `Candidate` → `Accepted` → sustained neutral release → `Idle`; `suggest_review` on idle timeout without automatic speech; one event per hold with unique `event_id`).
+  - `scripts/train_baseline.py`: CLI supporting real consented recordings and `--synthetic-dry-run` (keeps `models/current/` empty until real human recordings are trained).
+- **Temporal alternative decision**: PyTorch GRU / 1D CNN intentionally deferred until real human pilot confusion matrices show sequence/direction errors dominating the Random Forest baseline.
+- **Automated verification (26 Dec 2026 IST)**:
+  - `.\.venv\Scripts\python.exe -m pytest -v` → **48 passed** (Phases 0–4, including `test_phase4_ml.py` covering augmentation, RF train/tune/eval/bundle round-trip, incompatible-bundle rejections, `T03` hold-release-repeat decision logic, and `T04` noise rejection + no auto-speech).
+  - `scripts/train_baseline.py --synthetic-dry-run` → exited 0; 108 synthetic clips across 3 synthetic signers (`signer_disjoint_3way`, zero leakage); report saved to `models/reports/phase4_synthetic_dryrun_report.json` (explicitly labeled synthetic dry-run only — **not** deployed to `models/current/` and **not** counted as real ISL accuracy).
+- **Real recognition metrics**: **Unmeasured** (awaiting consented Phase 3 pilot recordings). `GET /capabilities` remains `camera_recognition_available: false` until a real non-synthetic bundle is installed in `models/current/`.
 - **Real human data status (still pending)**:
   - Pilot human ISL recordings (`I`, `NEED`, `HELP`, `YES`, `NO` + `BACKGROUND` subtypes): **0 recorded yet** (require signer verification, private consent in `data/private/`, and physical webcam capture via `scripts/record_pilot.py`).
   - Rights-cleared reference clips in `assets/sign_cards/manifest.json`: **0 yet**.

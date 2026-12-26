@@ -41,6 +41,10 @@ flowchart LR
 - **Decision**: All recording, training, and live inference share `src/vision/features.py` (`feature_version="1.0.0"`, tensor `(30, 142)`, pooled RF vector `(710,)`). Raw MediaPipe extraction lives behind `src/vision/extractor.py` supporting `mediapipe==1.5.0`'s `mp.tasks` API (local `.task` bundles in gitignored `models/mediapipe/`) and legacy `mp.solutions`.
 - **Rationale**: Prevents train/serve skew, keeps frames strictly on-device, guarantees finite masked tensors across dropouts and mirrored previews, and separates synthetic pipeline verification from real consented human recordings.
 
+## ADR-006: Versioned Model Bundle & Decision Gate (Phase 4)
+- **Decision**: Package Random Forest weights with `metadata.json` (`src/ml/bundle.py`) enforcing strict compatibility on `feature_version`, `window_steps`, `per_step_dim`, `forest_feature_dim`, `labels == classifier.classes_`, and rejecting synthetic smoke bundles in production. Gate predictions through `GestureDecisionEngine` (`src/ml/decision.py`) for hold suppression, ~250 ms stability, sustained neutral release, and review-only idle timeout.
+- **Rationale**: Refuses silent train/serve mismatches, keeps synthetic dry-runs isolated from `models/current/`, and prevents duplicate tokens or autonomous speech. PyTorch GRU / 1D CNN is deferred until real confusion matrices warrant it.
+
 ## ADR-005: Browser-Side PCM WAV Capture & Clip Serving (Phase 2)
 - **Decision**: Capture push-to-talk microphone audio in the browser via Web Audio API and encode genuine 16 kHz mono 16-bit PCM WAV buffers (decoding uploaded non-WAV files via `AudioContext.decodeAudioData` instead of renaming containers). Serve local verified clips strictly through `GET /sign-clips/{clip_id}` after manifest rights-clearance and `relative_to` containment checks.
 - **Rationale**: Eliminates any `ffmpeg` requirement on Windows while preserving strict backend `RIFF`/`WAVE` validation and preventing path traversal or unverified clip exposure.
