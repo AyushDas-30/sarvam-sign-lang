@@ -25,6 +25,8 @@ from src.sarvam.offline import list_offline_examples  # noqa: E402
 
 
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Run SignSetu Phase 1 conversation smoke test.")
     mode_group = parser.add_mutually_exclusive_group(required=True)
     mode_group.add_argument("--mock", action="store_true", help="Zero-network deterministic mock run")

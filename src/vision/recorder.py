@@ -102,6 +102,113 @@ def inspect_feature_sample(sample: dict[str, object]) -> dict[str, object]:
     }
 
 
+def _backend_candidates(camera_backend: str) -> list[tuple[str, int]]:
+    """Return ordered `(name, cv2_flag)` candidates for opening a local webcam."""
+    import cv2
+
+    dshow_flag = getattr(cv2, "CAP_DSHOW", 0)
+    msmf_flag = getattr(cv2, "CAP_MSMF", 0)
+
+    if camera_backend == "dshow":
+        return [("dshow", dshow_flag)]
+    if camera_backend == "msmf":
+        return [("msmf", msmf_flag)]
+    if camera_backend != "auto":
+        raise ValueError(f"Unsupported camera_backend '{camera_backend}'. Use auto, dshow, or msmf.")
+
+    candidates: list[tuple[str, int]] = []
+    # Prefer DirectShow first on Windows to avoid MSMF read error -1072873822 on some webcams.
+    if dshow_flag:
+        candidates.append(("dshow", dshow_flag))
+    if msmf_flag:
+        candidates.append(("msmf", msmf_flag))
+    candidates.append(("default", 0))
+    return candidates
+
+
+def _read_test_frame(cap, attempts: int = 8) -> tuple[bool, Optional[np.ndarray]]:  # type: ignore[no-untyped-def]
+    """Verify an opened VideoCapture can actually deliver a non-empty frame."""
+    for _ in range(attempts):
+        ok, frame = cap.read()
+        if ok and frame is not None and frame.size > 0:
+            return True, frame
+        time.sleep(0.05)
+    return False, None
+
+
+def open_camera_stream(
+    camera_index: int = 0,
+    camera_backend: str = "auto",
+    frame_width: int = 640,
+    frame_height: int = 480,
+):  # type: ignore[no-untyped-def]
+    """Open a local webcam and verify it yields real frames, falling back across backends in auto mode."""
+    import cv2
+
+    errors: list[str] = []
+    for name, flag in _backend_candidates(camera_backend):
+        cap = cv2.VideoCapture(camera_index, flag) if flag else cv2.VideoCapture(camera_index)
+        if not cap.isOpened():
+            errors.append(f"{name}: failed to open")
+            cap.release()
+            continue
+
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, frame_width)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, frame_height)
+        ok, _ = _read_test_frame(cap)
+        if ok:
+            return cap, name
+
+        errors.append(f"{name}: opened but failed to read frames")
+        cap.release()
+
+    details = "; ".join(errors) if errors else "no backends tried"
+    raise RuntimeError(
+        f"Could not read frames from camera index {camera_index} ({details}). "
+        "Check privacy shutter, Windows camera permissions, whether another app holds the camera, "
+        "or try --camera 1 / --camera-backend dshow|msmf."
+    )
+
+
+def probe_camera_backends(
+    camera_indices: tuple[int, ...] = (0, 1, 2),
+    camera_backend: str = "auto",
+    frame_width: int = 640,
+    frame_height: int = 480,
+) -> list[dict[str, object]]:
+    """Probe local camera indices and backends without saving any frames or images."""
+    import cv2
+
+    results: list[dict[str, object]] = []
+    for idx in camera_indices:
+        for name, flag in _backend_candidates(camera_backend):
+            cap = cv2.VideoCapture(idx, flag) if flag else cv2.VideoCapture(idx)
+            opened = bool(cap.isOpened())
+            readable = False
+            width = 0
+            height = 0
+            try:
+                if opened:
+                    cap.set(cv2.CAP_PROP_FRAME_WIDTH, frame_width)
+                    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, frame_height)
+                    readable, frame = _read_test_frame(cap, attempts=6)
+                    if readable and frame is not None:
+                        height, width = frame.shape[:2]
+            finally:
+                cap.release()
+            results.append(
+                {
+                    "camera_index": idx,
+                    "backend": name,
+                    "opened": opened,
+                    "readable": readable,
+                    "width": width,
+                    "height": height,
+                }
+            )
+    return results
+
+
 def record_clip_from_camera(
     *,
     extractor,  # type: ignore[no-untyped-def]
@@ -113,6 +220,7 @@ def record_clip_from_camera(
     landmarks_dir: Path,
     background_subtype: Optional[str] = None,
     duration_seconds: float = 1.2,
+    warmup_seconds: float = 1.5,
     camera_index: int = 0,
     camera_backend: str = "auto",
     frame_width: int = 640,
@@ -124,92 +232,128 @@ def record_clip_from_camera(
     public_clip_rights_cleared: bool = False,
     weight_redistribution_cleared: bool = False,
     show_preview: bool = True,
+    cap=None,  # type: ignore[no-untyped-def]
+    clip_banner: Optional[str] = None,
+    max_consecutive_failures: int = 15,
 ) -> tuple[RecordingMetadata, WindowExtractionResult]:
-    """Capture one isolated clip using local OpenCV (always releases camera in finally)."""
+    """Capture one isolated clip using local OpenCV (always releases owned camera in finally)."""
     import cv2
 
-    backend_flag = 0
-    if camera_backend == "dshow" and hasattr(cv2, "CAP_DSHOW"):
-        backend_flag = cv2.CAP_DSHOW
-    elif camera_backend == "msmf" and hasattr(cv2, "CAP_MSMF"):
-        backend_flag = cv2.CAP_MSMF
-
-    cap = cv2.VideoCapture(camera_index, backend_flag) if backend_flag else cv2.VideoCapture(camera_index)
-    if not cap.isOpened() and camera_backend == "auto" and hasattr(cv2, "CAP_DSHOW"):
-        cap.release()
-        cap = cv2.VideoCapture(camera_index, cv2.CAP_DSHOW)
-    if not cap.isOpened():
-        raise RuntimeError(f"Could not open local camera index {camera_index}.")
-
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, frame_width)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, frame_height)
+    owns_cap = cap is None
+    if owns_cap:
+        cap, _backend_name = open_camera_stream(
+            camera_index=camera_index,
+            camera_backend=camera_backend,
+            frame_width=frame_width,
+            frame_height=frame_height,
+        )
 
     raw_dir.mkdir(parents=True, exist_ok=True)
     raw_video_path = raw_dir / f"{clip_id}.mp4"
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
     writer: Optional[cv2.VideoWriter] = None
     frames_landmarks: list[RawFrameLandmarks] = []
+    cancelled = False
+    banner = f"{clip_banner} " if clip_banner else ""
 
     try:
-        # Warm-up countdown (~1.5 s) so signer can position hands.
-        warmup_end = time.perf_counter() + 1.5
+        # Warm-up countdown so signer can position hands.
+        consecutive_failures = 0
+        warmup_end = time.perf_counter() + max(0.0, warmup_seconds)
         while time.perf_counter() < warmup_end:
             ok, frame = cap.read()
-            if not ok:
+            if not ok or frame is None or frame.size == 0:
+                consecutive_failures += 1
+                if consecutive_failures >= max_consecutive_failures:
+                    raise RuntimeError(
+                        f"Camera index {camera_index} stopped returning frames during countdown "
+                        f"({consecutive_failures} consecutive failures)."
+                    )
+                time.sleep(0.02)
                 continue
+            consecutive_failures = 0
             if show_preview:
-                disp = cv2.flip(frame, 1) if mirrored_preview else frame
+                disp = cv2.flip(frame, 1) if mirrored_preview else frame.copy()
                 remaining = max(0.0, warmup_end - time.perf_counter())
                 cv2.putText(
                     disp,
-                    f"READY {label} in {remaining:.1f}s",
+                    f"{banner}READY {label} in {remaining:.1f}s (q=cancel)",
                     (20, 40),
                     cv2.FONT_HERSHEY_SIMPLEX,
-                    0.9,
+                    0.8,
                     (0, 220, 255),
                     2,
                 )
                 cv2.imshow("SignSetu Pilot Recorder", disp)
-                cv2.waitKey(1)
+                if cv2.waitKey(1) & 0xFF == ord("q"):
+                    cancelled = True
+                    break
+
+        if cancelled:
+            raise KeyboardInterrupt("Recording cancelled by user during countdown.")
 
         t0 = time.perf_counter()
         actual_h, actual_w = frame_height, frame_width
+        consecutive_failures = 0
         while (time.perf_counter() - t0) < duration_seconds:
             ok, frame = cap.read()
-            if not ok:
+            if not ok or frame is None or frame.size == 0:
+                consecutive_failures += 1
+                if consecutive_failures >= max_consecutive_failures:
+                    raise RuntimeError(
+                        f"Camera index {camera_index} stopped returning frames during recording "
+                        f"({consecutive_failures} consecutive failures)."
+                    )
+                time.sleep(0.02)
                 continue
+            consecutive_failures = 0
             actual_h, actual_w = frame.shape[:2]
             if writer is None:
                 writer = cv2.VideoWriter(str(raw_video_path), fourcc, 30.0, (actual_w, actual_h))
             writer.write(frame)
 
             elapsed = time.perf_counter() - t0
-            frame_for_mp = cv2.flip(frame, 1) if mirrored_preview else frame
-            lm = extractor.process_bgr(frame_for_mp, elapsed, mirrored=mirrored_preview)
+            # Run MediaPipe on the unflipped frame so HandLandmarker and PoseLandmarker agree
+            # on anatomical left/right and match the saved raw MP4; mirror only the UI preview.
+            lm = extractor.process_bgr(frame, elapsed, mirrored=False)
             frames_landmarks.append(lm)
 
             if show_preview:
+                disp = cv2.flip(frame, 1) if mirrored_preview else frame.copy()
                 cv2.putText(
-                    frame_for_mp,
-                    f"REC {label} {elapsed:.1f}/{duration_seconds:.1f}s",
+                    disp,
+                    f"{banner}REC {label} {elapsed:.1f}/{duration_seconds:.1f}s",
                     (20, 40),
                     cv2.FONT_HERSHEY_SIMPLEX,
-                    0.9,
+                    0.8,
                     (0, 80, 255),
                     2,
                 )
-                cv2.imshow("SignSetu Pilot Recorder", frame_for_mp)
+                cv2.imshow("SignSetu Pilot Recorder", disp)
                 if cv2.waitKey(1) & 0xFF == ord("q"):
                     break
+    except BaseException:
+        if writer is not None:
+            writer.release()
+            writer = None
+        if raw_video_path.exists():
+            raw_video_path.unlink(missing_ok=True)
+        raise
     finally:
         if writer is not None:
             writer.release()
-        cap.release()
-        if show_preview:
-            cv2.destroyAllWindows()
+        if owns_cap:
+            cap.release()
+            if show_preview:
+                cv2.destroyAllWindows()
 
-    actual_duration = max(0.1, frames_landmarks[-1].timestamp_s if frames_landmarks else duration_seconds)
-    measured_fps = (len(frames_landmarks) / actual_duration) if frames_landmarks else 30.0
+    if not frames_landmarks:
+        if raw_video_path.exists():
+            raw_video_path.unlink(missing_ok=True)
+        raise RuntimeError(f"No frames captured for clip '{clip_id}'. Clip was not saved.")
+
+    actual_duration = max(0.1, frames_landmarks[-1].timestamp_s)
+    measured_fps = len(frames_landmarks) / actual_duration
 
     result = extract_window_features(frames_landmarks)
     npz_path = landmarks_dir / f"{clip_id}.npz"

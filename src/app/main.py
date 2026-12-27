@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Optional
+import asyncio
+import contextlib
+from typing import Any, Callable, Optional
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
@@ -12,9 +14,10 @@ from pydantic import BaseModel, Field
 from src.pipeline.conversation import ConversationPipeline
 from src.sarvam.client import SarvamService
 from src.sarvam.config import Settings, load_settings
-from src.sarvam.errors import SarvamIntegrationError
+from src.sarvam.errors import SarvamIntegrationError, AudioValidationError
 from src.sarvam.offline import get_offline_example, list_offline_examples
 from src.sarvam.validators import load_clip_manifest
+from src.vision.live import LiveVisionConfig, LiveVisionRunner, VisionSessionManager, inspect_model_bundle_status
 
 
 class DraftRequest(BaseModel):
@@ -28,7 +31,7 @@ class DraftRequest(BaseModel):
 
 class SessionEditRequest(BaseModel):
     session_id: str = Field(min_length=1, max_length=128)
-    glosses: Optional[list[str]] = None
+    glosses: Optional[list[str]] = Field(default=None, max_length=50)
     target_lang: Optional[str] = None
 
 
@@ -50,17 +53,38 @@ class ConceptRequest(BaseModel):
 def create_app(
     settings: Settings | None = None,
     sarvam: SarvamService | None = None,
+    vision_runner_factory: Callable[..., LiveVisionRunner] | None = None,
+    allow_synthetic_bundle: bool = False,
 ) -> FastAPI:
     cfg = settings or load_settings()
-    pipeline = ConversationPipeline(cfg, sarvam=sarvam)
+    vision_manager = VisionSessionManager()
+    pipeline = ConversationPipeline(cfg, sarvam=sarvam, vision_manager=vision_manager)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app):
+        async def expire_sessions():
+            while True:
+                await asyncio.sleep(60)
+                await asyncio.to_thread(pipeline.sessions.expire_idle)
+        task = asyncio.create_task(expire_sessions())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            await asyncio.to_thread(pipeline.sessions.close_all)
+            await asyncio.to_thread(vision_manager.stop_all)
 
     app = FastAPI(
         title="SignSetu Local Service",
-        version="0.2.0-phase2",
+        version="0.3.0-phase5",
         docs_url="/docs",
+        lifespan=lifespan,
     )
     app.state.settings = cfg
     app.state.pipeline = pipeline
+    app.state.vision_manager = vision_manager
 
     app.add_middleware(
         CORSMiddleware,
@@ -69,6 +93,17 @@ def create_app(
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-Session-ID"],
     )
+
+    @app.middleware("http")
+    async def check_local_origin(request: Request, call_next):
+        origin = request.headers.get("origin")
+        if origin is not None and origin not in cfg.allowed_origins:
+            return JSONResponse(status_code=403, content={"detail": "Origin not allowed"})
+        if request.url.path == "/caption":
+            length = request.headers.get("content-length")
+            if length and length.isdecimal() and int(length) > cfg.max_audio_bytes + 65536:
+                return JSONResponse(status_code=413, content={"error": "audio_too_large", "message": "Upload exceeds size limit."})
+        return await call_next(request)
 
     @app.exception_handler(SarvamIntegrationError)
     async def sarvam_error_handler(_request, exc: SarvamIntegrationError):  # type: ignore[no-untyped-def]
@@ -80,7 +115,7 @@ def create_app(
             "status": "ok",
             "active_mode": cfg.active_mode,
             "has_api_key": cfg.has_api_key,
-            "phase": "phase-2-interface",
+            "phase": "phase-5-integration",
         }
 
     @app.get("/capabilities")
@@ -142,8 +177,14 @@ def create_app(
         source_hint: str = Form("auto"),
         mode: str = Form("transcribe"),
     ) -> dict[str, object]:
-        audio_bytes = await audio.read()
-        result = pipeline.caption_audio(
+        try:
+            audio_bytes = await audio.read(cfg.max_audio_bytes + 1)
+        finally:
+            await audio.close()
+        if len(audio_bytes) > cfg.max_audio_bytes:
+            raise AudioValidationError("Audio exceeds the configured upload limit.", code="audio_too_large")
+        result = await asyncio.to_thread(
+            pipeline.caption_audio,
             session_id=session_id,
             audio_bytes=audio_bytes,
             content_type=audio.content_type,
@@ -191,18 +232,86 @@ def create_app(
 
     @app.websocket("/vision")
     async def vision_ws(ws: WebSocket) -> None:
-        """WebSocket contract stub for Phase 1 with strict origin validation."""
+        """Origin-checked local camera + recognition WebSocket (Phase 5).
+
+        All frames, landmarks, and classifier inference remain strictly on this device.
+        Accepts JSON actions: `start`, `stop`, `reset`, `ping`.
+        Always releases local OpenCV/MediaPipe resources on stop or disconnect.
+        """
         origin = ws.headers.get("origin")
         if origin is not None and origin not in cfg.allowed_origins:
             await ws.close(code=1008, reason="Origin not allowed")
             return
         await ws.accept()
+
+        loop = asyncio.get_running_loop()
+        outbound_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=64)
+        preview = None
+        wake = asyncio.Event()
+        overflow = False
+        send_lock = asyncio.Lock()
+        active_session_id: Optional[str] = None
+        active_runner: Optional[LiveVisionRunner] = None
+        camera_generation = 0
+        sender_task: Optional[asyncio.Task[None]] = None
+
+        async def _safe_send(payload: dict[str, Any]) -> None:
+            async with send_lock:
+                await ws.send_json(payload)
+
+        def _enqueue_event(payload: dict[str, Any], generation: int) -> None:
+            def _put() -> None:
+                nonlocal preview, overflow
+                if generation != camera_generation or payload.get("session_id") != active_session_id or vision_manager.get(active_session_id) is not active_runner:
+                    return
+                event = payload.get("event")
+                if event == "accepted" and payload.get("event_id") and payload.get("label"):
+                    if outbound_queue.full():
+                        overflow = True
+                    else:
+                        update = pipeline.record_camera_event(
+                            session_id=str(payload["session_id"]), event_id=str(payload["event_id"]),
+                            label=str(payload["label"]), allow_create=False,
+                        )
+                        if update["appended"]:
+                            outbound_queue.put_nowait(payload)
+                        elif len(update["glosses"]) >= 50:
+                            overflow = True
+                elif event in ("status", "camera_lost", "error", "released", "suggest_review"):
+                    if not outbound_queue.full():
+                        outbound_queue.put_nowait(payload)
+                else:
+                    # Only the newest disposable preview/candidate is useful.
+                    preview = payload
+                wake.set()
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(_put)
+
+        async def _drain_outbound() -> None:
+            nonlocal preview, overflow
+            while True:
+                await wake.wait()
+                wake.clear()
+                while not outbound_queue.empty():
+                    await _safe_send(outbound_queue.get_nowait())
+                if overflow:
+                    overflow = False
+                    await _safe_send({"event": "error", "reason": "Camera token buffer full. Review the existing tokens and reconnect.", "fallback": "manual_selection"})
+                    await ws.close(code=1013)
+                    return
+                if preview is not None:
+                    msg, preview = preview, None
+                    await _safe_send(msg)
+
         caps = pipeline.get_capabilities()
+        sender_task = asyncio.create_task(_drain_outbound())
         try:
-            await ws.send_json(
+            await _safe_send(
                 {
                     "event": "status",
+                    "camera_active": False,
                     "camera_recognition_available": caps["camera_recognition_available"],
+                    "recognizable_labels": caps["recognizable_labels"],
                     "reason": caps["camera_status_reason"],
                     "fallback": "manual_selection",
                 }
@@ -210,13 +319,106 @@ def create_app(
             while True:
                 msg = await ws.receive_json()
                 action = msg.get("action") if isinstance(msg, dict) else None
+
                 if action == "stop":
-                    await ws.send_json({"event": "stopped", "devices_released": True})
-                    await ws.close()
-                    return
-                await ws.send_json(
+                    if active_session_id is not None:
+                        sid = active_session_id
+                        camera_generation += 1
+                        stopped = await asyncio.to_thread(vision_manager.stop_session, sid)
+                        stopped.setdefault("event", "stopped")
+                        if stopped.get("devices_released"):
+                            active_session_id = None
+                            active_runner = None
+                    else:
+                        stopped = {"event": "stopped", "camera_active": False, "devices_released": True}
+                    while not outbound_queue.empty():
+                        await _safe_send(outbound_queue.get_nowait())
+                    await _safe_send(stopped)
+                    preview = None
+                    continue
+
+                if action == "reset":
+                    if active_session_id is not None:
+                        runner = vision_manager.get(active_session_id)
+                        if runner is not None:
+                            runner.engine.reset()
+                    await _safe_send({"event": "reset_ok", "session_id": active_session_id})
+                    continue
+
+                if action == "ping":
+                    await _safe_send({"event": "pong"})
+                    continue
+
+                if action == "start":
+                    req_sid = str(msg.get("session_id") or "").strip() or "default-vision"
+                    bundle_info = inspect_model_bundle_status(
+                        cfg.model_dir, allow_synthetic=allow_synthetic_bundle
+                    )
+                    if not bundle_info["available"] or bundle_info["bundle"] is None:
+                        await _safe_send(
+                            {
+                                "event": "status",
+                                "session_id": req_sid,
+                                "camera_active": False,
+                                "camera_recognition_available": False,
+                                "recognizable_labels": [],
+                                "reason": bundle_info["reason"],
+                                "fallback": "manual_selection",
+                            }
+                        )
+                        continue
+
+                    if active_session_id is not None:
+                        camera_generation += 1
+                        stopped = await asyncio.to_thread(vision_manager.stop_session, active_session_id)
+                        if not stopped.get("devices_released"):
+                            await _safe_send({"event": "error", "reason": "Previous camera release not confirmed.", "fallback": "manual_selection"})
+                            continue
+                    if vision_manager.get(req_sid) is not None:
+                        await _safe_send({"event": "error", "reason": "This session already has a camera connection.", "fallback": "manual_selection"})
+                        continue
+                    camera_generation += 1
+                    generation = camera_generation
+
+                    active_session_id = req_sid
+                    raw_min_conf = msg.get("min_confidence")
+                    min_conf_val = None
+                    if raw_min_conf is not None:
+                        try:
+                            min_conf_val = max(0.25, min(0.95, float(raw_min_conf)))
+                        except (TypeError, ValueError):
+                            min_conf_val = None
+                    vcfg = LiveVisionConfig(
+                        camera_index=int(msg.get("camera_index", 0)),
+                        camera_backend=str(msg.get("camera_backend", "auto")),
+                        mirrored_preview=bool(msg.get("mirrored_preview", True)),
+                        send_preview=bool(msg.get("send_preview", True)),
+                        min_confidence=min_conf_val,
+                    )
+                    factory = vision_runner_factory or LiveVisionRunner
+                    runner = factory(
+                        session_id=req_sid,
+                        bundle=bundle_info["bundle"],
+                        config=vcfg,
+                        on_event=lambda payload, gen=generation: _enqueue_event(payload, gen),
+                    )
+                    active_runner = runner
+                    pipeline.sessions.get_or_create(req_sid)
+                    vision_manager.register(req_sid, runner)
+                    try:
+                        await asyncio.to_thread(runner.start)
+                    except Exception:
+                        stopped = await asyncio.to_thread(vision_manager.stop_session, req_sid)
+                        await _safe_send({"event": "error", "camera_active": False, "reason": "Camera or landmark extractor unavailable. Use manual selection.", "fallback": "manual_selection", "devices_released": stopped.get("devices_released")})
+                        if stopped.get("devices_released"):
+                            active_session_id = None
+                            active_runner = None
+                    continue
+
+                await _safe_send(
                     {
                         "event": "status",
+                        "camera_active": active_session_id is not None,
                         "camera_recognition_available": caps["camera_recognition_available"],
                         "reason": caps["camera_status_reason"],
                         "fallback": "manual_selection",
@@ -224,6 +426,11 @@ def create_app(
                 )
         except WebSocketDisconnect:
             return
+        finally:
+            if sender_task is not None:
+                sender_task.cancel()
+            if active_session_id is not None and vision_manager.get(active_session_id) is active_runner:
+                await asyncio.to_thread(vision_manager.stop_session, active_session_id)
 
     return app
 

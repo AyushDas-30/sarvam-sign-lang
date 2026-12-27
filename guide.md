@@ -6,7 +6,7 @@ Build one two-way exchange at a college help desk. A Deaf student signs a short 
 
 **Start with manual sign selection and working audio in both directions.** Once that works, add the webcam as a second input to the same editable message. A failed classifier should never strand either person.
 
-This is a proposed replacement plan for implementation. The original specification remains archived separately. On Windows, keep the original `Guide.md` outside this directory because case alone may not distinguish it from `guide.md`. See [the complete review](review.md) for the reasoning and [the release checklist](release.md) for test cases and submission steps. All targets and module names below are proposed. No model, benchmark, registration or API access is assumed verified.
+This is a proposed replacement plan for implementation. The original specification remains archived separately. On Windows, keep the original `Guide.md` outside this directory because case alone may not distinguish it from `guide.md`. See [architecture decisions](docs/arch_graph.md) for the design and [the release checklist](release.md) for test cases and submission steps. All targets and module names below are proposed. No model, benchmark, registration or API access is assumed verified.
 
 ## 1. Product scope
 

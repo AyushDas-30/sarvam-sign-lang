@@ -70,12 +70,16 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
   const [replayingClipId, setReplayingClipId] = useState<string | null>(null);
 
   const recorderRef = useRef<AudioRecorderController | null>(null);
+  const mountedRef = useRef(true);
+  const startPendingRef = useRef(false);
   const timerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       recorderRef.current?.cancel();
       if (timerRef.current !== null) window.clearInterval(timerRef.current);
     };
@@ -89,13 +93,15 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
   };
 
   const handleStartRecording = async () => {
-    if (!micConsent || recording || captionLoading) return;
+    if (!micConsent || recording || captionLoading || startPendingRef.current) return;
+    startPendingRef.current = true;
     setRecordSeconds(0);
     setLevel(0);
     try {
       const controller = await startMicWavRecording({
         onLevel: (v) => setLevel(v),
         onAutoStop: (wav) => {
+          if (!mountedRef.current) return;
           stopTimer();
           setRecording(false);
           setLevel(0);
@@ -103,6 +109,7 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
           onSubmitAudioWav(wav, "reply.wav", sourceHint, sttMode);
         },
       });
+      if (!mountedRef.current) { controller.cancel(); return; }
       recorderRef.current = controller;
       setRecording(true);
       timerRef.current = window.setInterval(() => {
@@ -113,7 +120,9 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
       setRecording(false);
       setLevel(0);
       const described = describeMicError(err);
-      onMicError({ message: described.title, recovery: described.recovery });
+      if (mountedRef.current) onMicError({ message: described.title, recovery: described.recovery });
+    } finally {
+      startPendingRef.current = false;
     }
   };
 
@@ -125,7 +134,7 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
     setRecording(false);
     setLevel(0);
     const wav = await ctrl.stop();
-    onSubmitAudioWav(wav, "reply.wav", sourceHint, sttMode);
+    if (mountedRef.current) onSubmitAudioWav(wav, "reply.wav", sourceHint, sttMode);
   };
 
   const handleCancelRecording = () => {
@@ -143,7 +152,7 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
     try {
       const wav = await convertAudioFileToWav(file);
       const safeName = file.name.toLowerCase().endsWith(".wav") ? file.name : `${file.name}.wav`;
-      onSubmitAudioWav(wav, safeName, sourceHint, sttMode);
+      if (mountedRef.current) onSubmitAudioWav(wav, safeName, sourceHint, sttMode);
     } catch (err) {
       onMicError({
         message: err instanceof Error ? err.message : "Could not read audio file.",

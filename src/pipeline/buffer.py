@@ -70,6 +70,7 @@ class TokenBuffer:
     def clear(self) -> None:
         """Clear all tokens and bump revision."""
         self.tokens.clear()
+        self.seen_event_ids.clear()
         self.revision += 1
 
     def set_target_lang(self, target_lang: str) -> int:

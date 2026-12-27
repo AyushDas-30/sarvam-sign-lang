@@ -168,6 +168,8 @@ def mock_draft_raw_json(glosses: list[str]) -> str:
         warnings.append("Conflicting YES and NO tokens detected.")
     elif joined == "I NO NEED WATER":
         sentence = "I do not need water."
+    elif joined == "NO I NO UNDERSTAND":
+        sentence = "No, I do not understand."
     elif joined == "NO FOOD WATER PLEASE":
         sentence = "No food, water please."
     elif joined == "OFFICE ROOM 204 WHERE":

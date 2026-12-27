@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,14 +41,19 @@ class SessionState:
     latest_draft_id: str | None = None
     temp_dir: Path | None = None
     last_caption: str | None = None
+    generation: int = 0
+    caption_generation: int = 0
+    closed: bool = False
+    last_activity: float = field(default_factory=time.monotonic)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def ensure_temp_dir(self) -> Path:
         if self.temp_dir is None or not self.temp_dir.exists():
-            self.temp_dir = Path(tempfile.mkdtemp(prefix=f"signsetu_{self.session_id[:8]}_"))
+            self.temp_dir = Path(tempfile.mkdtemp(prefix="signsetu_"))
         return self.temp_dir
 
     def invalidate_drafts(self) -> None:
+        self.generation += 1
         for rec in self.drafts.values():
             rec.superseded = True
         self.latest_draft_id = None
@@ -56,12 +62,17 @@ class SessionState:
         removed = False
         if self.temp_dir is not None and self.temp_dir.exists():
             shutil.rmtree(self.temp_dir, ignore_errors=True)
-            removed = True
+            removed = not self.temp_dir.exists()
+            if not removed:
+                return False
         self.temp_dir = None
         return removed
 
     def teardown(self) -> dict[str, Any]:
         with self.lock:
+            self.closed = True
+            self.generation += 1
+            self.caption_generation += 1
             had_temp = self.cleanup_temp()
             draft_count = len(self.drafts)
             self.drafts.clear()
@@ -80,26 +91,65 @@ class SessionState:
 class SessionManager:
     """In-memory session registry isolating buffers, drafts, caches, and temp files."""
 
-    def __init__(self, default_target_lang: str = "od-IN") -> None:
+    def __init__(self, default_target_lang: str = "od-IN", *, max_sessions: int = 64, idle_seconds: float = 1800, on_evict=None) -> None:
         self._default_target_lang = default_target_lang
+        self._max_sessions = max_sessions
+        self._idle_seconds = idle_seconds
+        self._on_evict = on_evict
         self._sessions: dict[str, SessionState] = {}
         self._lock = threading.Lock()
 
     def get_or_create(self, session_id: str | None = None) -> SessionState:
         sid = (session_id or "").strip() or uuid.uuid4().hex
+        now = time.monotonic()
+        evicted = []
         with self._lock:
+            for key, value in list(self._sessions.items()):
+                if now - value.last_activity >= self._idle_seconds:
+                    evicted.append(self._sessions.pop(key))
             state = self._sessions.get(sid)
             if state is None:
-                state = SessionState(
-                    session_id=sid,
-                    buffer=TokenBuffer(target_lang=self._default_target_lang),
-                )
+                if len(self._sessions) >= self._max_sessions:
+                    oldest = min(self._sessions, key=lambda k: self._sessions[k].last_activity)
+                    evicted.append(self._sessions.pop(oldest))
+                state = SessionState(session_id=sid, buffer=TokenBuffer(target_lang=self._default_target_lang))
                 self._sessions[sid] = state
-            return state
+            state.last_activity = now
+        for old in evicted:
+            if self._on_evict:
+                self._on_evict(old.session_id)
+            old.teardown()
+        return state
 
     def get(self, session_id: str) -> SessionState | None:
         with self._lock:
-            return self._sessions.get(session_id)
+            state = self._sessions.get(session_id)
+            if state is not None:
+                now = time.monotonic()
+                if now - state.last_activity >= self._idle_seconds:
+                    return None
+                state.last_activity = now
+            return state
+
+    def expire_idle(self) -> int:
+        now = time.monotonic()
+        with self._lock:
+            expired = [self._sessions.pop(key) for key, value in list(self._sessions.items())
+                       if now - value.last_activity >= self._idle_seconds]
+        for state in expired:
+            if self._on_evict:
+                self._on_evict(state.session_id)
+            state.teardown()
+        return len(expired)
+
+    def close_all(self) -> None:
+        with self._lock:
+            states = list(self._sessions.values())
+            self._sessions.clear()
+        for state in states:
+            if self._on_evict:
+                self._on_evict(state.session_id)
+            state.teardown()
 
     def delete(self, session_id: str) -> dict[str, Any]:
         with self._lock:

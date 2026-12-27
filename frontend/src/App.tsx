@@ -32,7 +32,9 @@ import type {
   DraftResponse,
   OfflineExample,
   STTResponse,
+  VisionStats,
   VisionStatusMessage,
+  VisionTopCandidate,
 } from "./types/api";
 
 function makeSessionId(): string {
@@ -72,6 +74,18 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     "connecting" | "connected" | "closed" | "unavailable"
   >("connecting");
   const [wsRetryTick, setWsRetryTick] = useState(0);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraPreviewUrl, setCameraPreviewUrl] = useState<string | null>(null);
+  const [visionState, setVisionState] = useState<"Idle" | "Candidate" | "Accepted" | "Review">("Idle");
+  const [visionTopCandidates, setVisionTopCandidates] = useState<VisionTopCandidate[]>([]);
+  const [visionReviewSuggested, setVisionReviewSuggested] = useState(false);
+  const [visionNotice, setVisionNotice] = useState<string | null>(null);
+  const [visionStats, setVisionStats] = useState<VisionStats | null>(null);
+  const [minConfidence, setMinConfidence] = useState<number>(0.45);
+  const wsRef = useRef<WebSocket | null>(null);
+  const sessionIdRef = useRef("");
+  sessionIdRef.current = sessionId;
+  const cameraTokenHandlerRef = useRef<(label: string, eventId: string) => void>(() => undefined);
 
   // Unified student token buffer & revision state
   const [buffer, setBuffer] = useState(() => createInitialBuffer("od-IN"));
@@ -112,6 +126,10 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
 
   // Guards against late/stale async draft responses overwriting newer edits (T06)
   const draftSeqRef = useRef(0);
+  const speechSeqRef = useRef(0);
+  const captionSeqRef = useRef(0);
+  const conceptSeqRef = useRef(0);
+  const editQueueRef = useRef<Promise<unknown>>(Promise.resolve());
   const draftAbortRef = useRef<AbortController | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
@@ -135,6 +153,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   );
 
   const revokeAudioUrl = useCallback(() => {
+    speechSeqRef.current += 1;
+    setSpeakLoading(false);
     if (audioElRef.current) {
       audioElRef.current.pause();
       audioElRef.current = null;
@@ -173,6 +193,9 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       });
 
       const defaultLang = caps.default_target_lang || "od-IN";
+      if (caps.model_bundle?.thresholds?.min_confidence) {
+        setMinConfidence(caps.model_bundle.thresholds.min_confidence);
+      }
       setBuffer((prev) => (prev.tokens.length === 0 && prev.revision === 0 ? { ...prev, targetLang: defaultLang } : prev));
       const allowedVoices = caps.languages[defaultLang]?.voices ?? ["shubh"];
       setVoice((prev) => (allowedVoices.includes(prev) ? prev : allowedVoices[0]));
@@ -219,6 +242,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     setWsConnectionState("connecting");
     try {
       ws = new WebSocket(buildWsUrl(client.baseUrl, "/vision"));
+      wsRef.current = ws;
       ws.onopen = () => {
         if (!cancelled) setWsConnectionState("connected");
       };
@@ -226,22 +250,96 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         if (cancelled) return;
         try {
           const parsed = JSON.parse(String(event.data)) as VisionStatusMessage;
+          if (parsed.session_id && parsed.session_id !== sessionIdRef.current) return;
+          if (parsed.stats) {
+            setVisionStats(parsed.stats);
+          }
+          if (parsed.top_candidates) {
+            setVisionTopCandidates(parsed.top_candidates);
+          }
+          if (parsed.state) {
+            setVisionState(parsed.state);
+          }
+
+          if (parsed.event === "preview") {
+            if (parsed.image_base64) {
+              setCameraPreviewUrl(`data:${parsed.mime_type || "image/jpeg"};base64,${parsed.image_base64}`);
+            }
+            return;
+          }
+
           setVisionStatus(parsed);
+
+          if (parsed.event === "status") {
+            if (typeof parsed.camera_active === "boolean") {
+              setCameraActive(parsed.camera_active);
+            }
+            if (parsed.camera_active) {
+              setVisionNotice("Camera active — perform deliberate signs with brief release between repeats.");
+            }
+          } else if (parsed.event === "candidate") {
+            setVisionReviewSuggested(false);
+            if (parsed.label) {
+              setVisionNotice(`Holding candidate: ${parsed.label}`);
+            }
+          } else if (parsed.event === "accepted") {
+            setVisionReviewSuggested(false);
+            if (parsed.label && parsed.event_id) {
+              cameraTokenHandlerRef.current(parsed.label, parsed.event_id);
+              setVisionNotice(`Added camera token: ${parsed.label}. Release before repeating.`);
+            }
+          } else if (parsed.event === "released") {
+            setVisionNotice("Ready for next sign.");
+          } else if (parsed.event === "unknown") {
+            setVisionNotice(
+              parsed.reason
+                ? `Motion ignored (${parsed.reason}).`
+                : "Uncertain motion rejected — use manual chips anytime.",
+            );
+          } else if (parsed.event === "suggest_review") {
+            setVisionReviewSuggested(true);
+            setVisionNotice("Pause detected — review tokens and press Review & Draft (never auto-speaks).");
+          } else if (parsed.event === "camera_lost" || parsed.event === "error") {
+            setCameraActive(false);
+            setCameraPreviewUrl(null);
+            setVisionState("Idle");
+            setVisionNotice(
+              parsed.reason || "Camera lost — continuing safely with manual selection.",
+            );
+          } else if (parsed.event === "stopped") {
+            setCameraActive(false);
+            setCameraPreviewUrl(null);
+            setVisionState("Idle");
+            setVisionTopCandidates([]);
+            setVisionReviewSuggested(false);
+            setVisionNotice(parsed.devices_released === false ? "Camera stopped but device release could not be confirmed." : "Camera stopped and released.");
+          }
         } catch {
-          // Ignore malformed WS status frames
+          // Ignore malformed WS frames
         }
       };
       ws.onerror = () => {
-        if (!cancelled) setWsConnectionState("unavailable");
+        if (!cancelled) {
+          setCameraActive(false);
+          setCameraPreviewUrl(null);
+          setWsConnectionState("unavailable");
+        }
       };
       ws.onclose = () => {
-        if (!cancelled) setWsConnectionState("closed");
+        if (!cancelled) {
+          setCameraActive(false);
+          setCameraPreviewUrl(null);
+          setWsConnectionState("closed");
+        }
       };
     } catch {
       setWsConnectionState("unavailable");
     }
     return () => {
       cancelled = true;
+      if (wsRef.current === ws) {
+        wsRef.current = null;
+      }
       if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
         try {
           ws.send(JSON.stringify({ action: "stop" }));
@@ -251,7 +349,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         ws.close();
       }
     };
-  }, [client.baseUrl, disableWebSocket, activeMode, wsRetryTick]);
+  }, [client.baseUrl, disableWebSocket, activeMode, wsRetryTick, sessionId]);
 
   // Mark any active draft stale and abort in-flight draft requests on every edit/language change (T06)
   const invalidateActiveDraft = useCallback(
@@ -269,13 +367,12 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
 
       // Best-effort sync of edit to backend session buffer so server revision advances too.
       if (activeMode !== "unreachable" && activeMode !== "offline_demo") {
-        void client
-          .editSession({
-            session_id: sessionId,
-            glosses: nextGlosses,
-            target_lang: nextTargetLang,
-          })
-          .catch(() => undefined);
+        editQueueRef.current = editQueueRef.current.catch(() => undefined).then(() => {
+          if (sessionIdRef.current !== sessionId) return;
+          return client.editSession({
+            session_id: sessionId, glosses: nextGlosses, target_lang: nextTargetLang,
+          });
+        }).catch(() => undefined);
       }
     },
     [draft, revokeAudioUrl, activeMode, client, sessionId],
@@ -308,6 +405,63 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     },
     [applyBufferUpdate],
   );
+
+  // Camera tokens flow into the EXACT SAME buffer with event_id deduplication.
+  const handleCameraAccepted = useCallback(
+    (label: string, eventId: string) => {
+      const next = appendToken(bufferRef.current, label, {
+        eventId,
+        source: "camera",
+      });
+      if (next === bufferRef.current) return; // Duplicate event_id ignored!
+      bufferRef.current = next;
+      bufferRevisionRef.current = next.revision;
+      setBuffer(next);
+      draftSeqRef.current += 1;
+      if (draftAbortRef.current) {
+        draftAbortRef.current.abort();
+        draftAbortRef.current = null;
+      }
+      setDraftLoading(false);
+      setDraftStale((prev) => (draft ? true : prev));
+      revokeAudioUrl();
+    },
+    [draft, revokeAudioUrl],
+  );
+  cameraTokenHandlerRef.current = handleCameraAccepted;
+
+  const handleStartCamera = useCallback(() => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setVisionNotice("Vision WebSocket is not connected. Reconnect or use manual selection.");
+      return;
+    }
+    setVisionNotice("Starting local camera…");
+    ws.send(
+      JSON.stringify({
+        action: "start",
+        session_id: sessionIdRef.current,
+        camera_index: 0,
+        camera_backend: "auto",
+        mirrored_preview: true,
+        send_preview: true,
+        min_confidence: minConfidence,
+      }),
+    );
+  }, [minConfidence]);
+
+  const handleStopCamera = useCallback(() => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ action: "stop" }));
+    }
+    setCameraActive(false);
+    setCameraPreviewUrl(null);
+    setVisionState("Idle");
+    setVisionTopCandidates([]);
+    setVisionReviewSuggested(false);
+    setVisionNotice("Camera stopped. Manual selection remains active.");
+  }, []);
 
   const handleUndo = useCallback(() => {
     const next = undoLastToken(bufferRef.current);
@@ -369,7 +523,9 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     bufferRevisionRef.current = next.revision;
     setBuffer(next);
     if (activeMode !== "unreachable" && activeMode !== "offline_demo") {
-      void client.editSession({ session_id: sessionId, glosses: [] }).catch(() => undefined);
+      editQueueRef.current = editQueueRef.current.catch(() => undefined).then(() => {
+        if (sessionIdRef.current === sessionId) return client.editSession({ session_id: sessionId, glosses: [] });
+      }).catch(() => undefined);
     }
   }, [revokeAudioUrl, activeMode, client, sessionId]);
 
@@ -424,6 +580,13 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     revokeAudioUrl();
 
     try {
+      const sync = editQueueRef.current.catch(() => undefined).then(() => {
+        if (requestSeq !== draftSeqRef.current || sessionIdRef.current !== sessionId) return null;
+        return client.editSession({ session_id: sessionId, glosses, target_lang: buffer.targetLang });
+      });
+      editQueueRef.current = sync.catch(() => undefined);
+      const synced = await sync;
+      if (!synced || requestSeq !== draftSeqRef.current || sessionIdRef.current !== sessionId) return;
       const { data, meta } = await client.createDraft(
         {
           session_id: sessionId,
@@ -431,6 +594,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
           target_lang: buffer.targetLang,
           context: contextNote.trim() || undefined,
           formal,
+          request_revision: synced.data.revision,
         },
         controller.signal,
       );
@@ -511,8 +675,9 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       }
       const audio = new Audio(url);
       audioElRef.current = audio;
-      audio.onended = () => setPlaybackState("ready");
+      audio.onended = () => { if (audioElRef.current === audio) setPlaybackState("ready"); };
       audio.onerror = () => {
+        if (audioElRef.current !== audio) return;
         setPlaybackState("error");
         setPlaybackError("Browser could not play the returned WAV audio.");
       };
@@ -538,6 +703,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       return;
     }
 
+    const speechSeq = ++speechSeqRef.current;
+    const isCurrent = () => speechSeq === speechSeqRef.current && sessionIdRef.current === sessionId;
     setSpeakLoading(true);
     setStudentError(null);
     setPlaybackError(null);
@@ -552,6 +719,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         pace,
       });
 
+      if (!isCurrent()) return;
       addDiag({
         operation: "POST /speak",
         status: "ok",
@@ -567,6 +735,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       setAudioCacheKey(localKey);
       await playAudioUrl(url);
     } catch (err) {
+      if (!isCurrent()) return;
       setPlaybackState("error");
       if (err instanceof ApiClientError) {
         setPlaybackError(err.message);
@@ -585,7 +754,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         setPlaybackError("Speech synthesis failed. Your text remains readable.");
       }
     } finally {
-      setSpeakLoading(false);
+      if (isCurrent()) setSpeakLoading(false);
     }
   }, [
     draft,
@@ -614,12 +783,14 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       if (activeMode === "offline_demo" || activeMode === "unreachable") {
         return;
       }
+      const seq = ++conceptSeqRef.current;
       setConceptsLoading(true);
       try {
         const { data, meta } = await client.lookupConcepts({
           caption: captionText,
           vocabulary_version: capabilities?.manifest_version,
         });
+        if (seq !== conceptSeqRef.current) return;
         setConceptsResult(data);
         addDiag({
           operation: "POST /concepts",
@@ -628,6 +799,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
           mode: data.mode,
         });
       } catch (err) {
+        if (seq !== conceptSeqRef.current) return;
         if (err instanceof ApiClientError) {
           addDiag({
             operation: "POST /concepts",
@@ -647,7 +819,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
           mode: activeMode === "live" ? "live" : "mock",
         });
       } finally {
-        setConceptsLoading(false);
+        if (seq === conceptSeqRef.current) setConceptsLoading(false);
       }
     },
     [activeMode, client, capabilities?.manifest_version, addDiag],
@@ -656,6 +828,10 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   // Reverse Turn: Submit WAV audio to Saaras /caption
   const handleSubmitAudioWav = useCallback(
     async (wav: WavEncodeResult, filename: string, sourceHint: string, sttMode: string) => {
+      if (sessionIdRef.current !== sessionId) return;
+      const seq = ++captionSeqRef.current;
+      conceptSeqRef.current += 1;
+      setConceptsLoading(false);
       setCaptionLoading(true);
       setStaffError(null);
       try {
@@ -666,6 +842,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
           source_hint: sourceHint,
           mode: sttMode,
         });
+        if (seq !== captionSeqRef.current || sessionIdRef.current !== sessionId) return;
         setCaptionResult(data);
         setManualCaptionText(null);
         addDiag({
@@ -676,6 +853,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         });
         await runConceptLookup(data.transcript);
       } catch (err) {
+        if (seq !== captionSeqRef.current || sessionIdRef.current !== sessionId) return;
         if (err instanceof ApiClientError) {
           setStaffError({
             message: err.message,
@@ -694,7 +872,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
           });
         }
       } finally {
-        setCaptionLoading(false);
+        if (seq === captionSeqRef.current) setCaptionLoading(false);
       }
     },
     [client, sessionId, addDiag, runConceptLookup],
@@ -702,6 +880,9 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
 
   const handleManualCaptionSubmit = useCallback(
     (text: string) => {
+      captionSeqRef.current += 1;
+      conceptSeqRef.current += 1;
+      setCaptionLoading(false);
       setStaffError(null);
       setCaptionResult(null);
       setManualCaptionText(text);
@@ -712,6 +893,10 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   );
 
   const handleClearCaption = useCallback(() => {
+    captionSeqRef.current += 1;
+    conceptSeqRef.current += 1;
+    setCaptionLoading(false);
+    setConceptsLoading(false);
     setCaptionResult(null);
     setManualCaptionText(null);
     setConceptsResult(null);
@@ -744,47 +929,63 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
 
   // Close & reset session (T12, T15)
   const handleCloseSession = useCallback(async () => {
+    const oldId = sessionIdRef.current;
+    const oldEdits = editQueueRef.current;
+    const nextId = makeSessionId();
+    sessionIdRef.current = nextId;
+    editQueueRef.current = Promise.resolve();
     draftSeqRef.current += 1;
+    captionSeqRef.current += 1;
+    conceptSeqRef.current += 1;
     draftAbortRef.current?.abort();
     revokeAudioUrl();
     setDraft(null);
     setDraftStale(false);
+    setDraftLoading(false);
     setOverrideText("");
+    setContextNote("");
+    setFormal(false);
     setStudentError(null);
     setCaptionResult(null);
     setManualCaptionText(null);
     setConceptsResult(null);
+    setCaptionLoading(false);
+    setConceptsLoading(false);
     setStaffError(null);
-    setBuffer(createInitialBuffer(capabilities?.default_target_lang || "od-IN"));
-
+    setCameraActive(false);
+    setCameraPreviewUrl(null);
+    setVisionStatus(null);
+    setVisionStats(null);
+    setVisionState("Idle");
+    setVisionTopCandidates([]);
+    setVisionReviewSuggested(false);
+    setVisionNotice(null);
+    setFullTextOpen(false);
+    const next = createInitialBuffer(capabilities?.default_target_lang || "od-IN");
+    bufferRef.current = next;
+    bufferRevisionRef.current = next.revision;
+    setBuffer(next);
+    setSessionId(nextId);
+    setSessionNotice("New session started. Checking previous session cleanup.");
     if (activeMode !== "unreachable") {
       try {
-        const { meta } = await client.closeSession(sessionId);
+        await oldEdits;
+        const { data, meta } = await client.closeSession(oldId);
+        if (sessionIdRef.current !== nextId) return;
         addDiag({
-          operation: "DELETE /session",
-          status: "ok",
-          latencyMs: meta.latencyMs,
-          note: "cleared_and_released",
+          operation: "DELETE /session", status: data.devices_released ? "ok" : "error",
+          latencyMs: meta.latencyMs, note: data.devices_released ? "cleared_and_released" : "release_unconfirmed",
         });
+        setSessionNotice(data.devices_released ? "Session cleared and temporary data removed." : "New session started. Previous device release could not be confirmed.");
       } catch {
-        // Proceed with local reset
+        if (sessionIdRef.current === nextId) setSessionNotice("New session started. Previous backend cleanup could not be confirmed.");
       }
+    } else {
+      setSessionNotice("New local session started; backend unavailable for cleanup.");
     }
-    const nextId = makeSessionId();
-    setSessionId(nextId);
-    setSessionNotice(`Session cleared and temporary data removed. New session: ${nextId}`);
-  }, [revokeAudioUrl, capabilities?.default_target_lang, activeMode, client, sessionId, addDiag]);
+  }, [revokeAudioUrl, capabilities?.default_target_lang, activeMode, client, addDiag]);
 
-  const handleNewSession = useCallback(() => {
-    revokeAudioUrl();
-    setDraft(null);
-    setDraftStale(false);
-    setOverrideText("");
-    setBuffer(createInitialBuffer(capabilities?.default_target_lang || "od-IN"));
-    const nextId = makeSessionId();
-    setSessionId(nextId);
-    setSessionNotice(`Started isolated session ${nextId}.`);
-  }, [revokeAudioUrl, capabilities?.default_target_lang]);
+  const handleNewSession = handleCloseSession;
 
   // Global keyboard shortcuts (Alt+D Draft, Alt+S Speak, Alt+Z Undo, Alt+R Replay)
   useEffect(() => {
@@ -910,6 +1111,14 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
             activeMode={activeMode}
             visionStatus={visionStatus}
             wsConnectionState={wsConnectionState}
+            cameraActive={cameraActive}
+            cameraPreviewUrl={cameraPreviewUrl}
+            visionState={visionState}
+            visionTopCandidates={visionTopCandidates}
+            visionReviewSuggested={visionReviewSuggested}
+            visionNotice={visionNotice}
+            minConfidence={minConfidence}
+            onMinConfidenceChange={setMinConfidence}
             tokens={buffer.tokens}
             revision={buffer.revision}
             targetLang={buffer.targetLang}
@@ -935,17 +1144,20 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
             onTargetLangChange={handleTargetLangChange}
             onVoiceChange={handleVoiceChange}
             onPaceChange={handlePaceChange}
-            onFormalChange={setFormal}
-            onContextNoteChange={setContextNote}
+            onFormalChange={(value) => { setFormal(value); invalidateActiveDraft(); }}
+            onContextNoteChange={(value) => { setContextNote(value); invalidateActiveDraft(); }}
             onRequestDraft={() => void handleRequestDraft()}
-            onOverrideTextChange={setOverrideText}
+            onOverrideTextChange={(value) => { setOverrideText(value); revokeAudioUrl(); }}
             onConfirmAndSpeak={() => void handleConfirmAndSpeak()}
             onReplay={handleReplay}
             onOpenFullText={() => setFullTextOpen(true)}
             onRetryVision={() => setWsRetryTick((t) => t + 1)}
+            onStartCamera={handleStartCamera}
+            onStopCamera={handleStopCamera}
           />
 
           <StaffPanel
+            key={sessionId}
             apiBase={client.baseUrl}
             activeMode={activeMode}
             captionResult={captionResult}
@@ -966,6 +1178,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         <OfflineExamplesPanel
           examples={offlineExamples}
           unreachable={activeMode === "unreachable"}
+          defaultOpen={activeMode === "offline_demo" || activeMode === "unreachable"}
           onLoadExample={handleLoadOfflineExample}
         />
 
@@ -975,6 +1188,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
           activeMode={activeMode}
           capabilities={capabilities}
           wsConnectionState={wsConnectionState}
+          visionStats={visionStats}
           diagnostics={diagnostics}
           onCloseSession={() => void handleCloseSession()}
           onNewSession={handleNewSession}

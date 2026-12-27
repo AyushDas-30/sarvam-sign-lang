@@ -9,6 +9,17 @@ export interface LanguageCapability {
   voices: string[];
 }
 
+export interface ModelBundleSummary {
+  bundle_version: string | null;
+  feature_version: string | null;
+  model_type: string | null;
+  thresholds: {
+    min_confidence: number;
+    min_margin: number;
+    background_label: string;
+  } | null;
+}
+
 export interface CapabilitiesResponse {
   active_mode: ActiveMode;
   has_api_key: boolean;
@@ -16,6 +27,7 @@ export interface CapabilitiesResponse {
   camera_status_reason: string | null;
   recognizable_labels: string[];
   manual_labels: string[];
+  model_bundle?: ModelBundleSummary | null;
   verified_clips_count: number;
   verified_clip_ids: string[];
   manifest_version: string;
@@ -145,12 +157,50 @@ export interface DiagnosticEvent {
   note?: string;
 }
 
+export interface VisionTopCandidate {
+  label: string;
+  score: number;
+}
+
+export interface VisionStats {
+  frames_captured: number;
+  frames_dropped_stale: number;
+  windows_inferred: number;
+  accepted_events: number;
+  rejected_events: number;
+  measured_fps: number;
+  last_inference_ms: number;
+  median_inference_ms: number | null;
+  camera_opened: boolean;
+  devices_released: boolean;
+}
+
 export interface VisionStatusMessage {
   event: string;
+  session_id?: string;
+  event_id?: string;
+  state?: "Idle" | "Candidate" | "Accepted" | "Review";
+  label?: string;
+  source?: "camera";
+  confidence?: number;
+  margin?: number;
+  top_candidates?: VisionTopCandidate[];
+  valid_frame_ratio?: number;
+  validity?: {
+    left_hand: boolean;
+    right_hand: boolean;
+    torso: boolean;
+  };
+  mime_type?: string;
+  image_base64?: string;
+  camera_active?: boolean;
   camera_recognition_available?: boolean;
+  recognizable_labels?: string[];
+  bundle_version?: string;
   reason?: string | null;
   fallback?: string;
   devices_released?: boolean;
+  stats?: VisionStats;
 }
 
 export interface SessionCloseResponse {

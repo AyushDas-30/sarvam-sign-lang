@@ -93,20 +93,29 @@ def _make_synthetic_pilot(tmp_dir: Path) -> tuple[list[RecordingMetadata], Path]
     return records, tmp_dir
 
 
+def _validated_sample(rec: RecordingMetadata, landmarks_dir: Path):
+    if not rec.feature_file:
+        raise ValueError("Missing indexed feature file")
+    root = landmarks_dir.resolve()
+    path = (root / rec.feature_file).resolve()
+    if not path.is_relative_to(root):
+        raise ValueError("Feature path escapes dataset")
+    sample = load_feature_npz(path)
+    for field in ("clip_id", "recording_id", "signer_id", "session_id", "label", "synthetic", "feature_version"):
+        if sample[field] != getattr(rec, field):
+            raise ValueError(f"Feature metadata mismatch: {field}")
+    if sample["feature_version"] != FEATURE_VERSION:
+        raise ValueError("Incompatible feature version")
+    info = inspect_feature_sample(sample)
+    if not (info["shape_ok"] and info["all_finite"] and info["masks_zeroed_ok"]):
+        raise ValueError("Feature integrity check failed")
+    return sample
+
+
 def _load_windows(records: list[RecordingMetadata], landmarks_dir: Path) -> tuple[list[np.ndarray], list[str]]:
-    windows: list[np.ndarray] = []
-    labels: list[str] = []
-    for rec in records:
-        if not rec.feature_file:
-            continue
-        npz_path = landmarks_dir / rec.feature_file
-        sample = load_feature_npz(npz_path)
-        info = inspect_feature_sample(sample)
-        if not (info["shape_ok"] and info["all_finite"] and info["masks_zeroed_ok"] and info["accepted"]):
-            continue
-        windows.append(np.asarray(sample["features"], dtype=np.float32))
-        labels.append(str(rec.label))
-    return windows, labels
+    samples = [(r, _validated_sample(r, landmarks_dir)) for r in records]
+    return ([np.asarray(s["features"], dtype=np.float32) for r, s in samples if s["accepted"]],
+            [r.label for r, s in samples if s["accepted"]])
 
 
 def run_training_pipeline(
@@ -119,7 +128,10 @@ def run_training_pipeline(
     n_estimators: int = 200,
     bundle_version: str = "0.1.0",
 ) -> dict[str, Any]:
-    split = split_by_signer(records)
+    # Keep the quality gate fixed, split the usable recordings before augmentation.
+    # Rejected clips remain in the source index and are counted in the report.
+    usable = [r for r in records if _validated_sample(r, landmarks_dir)["accepted"]]
+    split = split_by_signer(usable)
     train_w, train_y = _load_windows(split.train, landmarks_dir)
     val_w, val_y = _load_windows(split.val, landmarks_dir)
     test_w, test_y = _load_windows(split.test, landmarks_dir)
@@ -143,7 +155,25 @@ def run_training_pipeline(
     val_metrics = evaluate_predictions(clf, ordered_labels, x_val, y_val_arr, thresholds)
     test_metrics = evaluate_predictions(clf, ordered_labels, x_test, y_test_arr, thresholds)
 
+    # Include rejected positive clips from the held-out session as failures
+    # when reporting end-to-end clip acceptance (not just classifier accuracy).
+    holdout_sessions = {(r.signer_id, r.session_id) for r in split.test}
+    session_holdout = not any((r.signer_id, r.session_id) in holdout_sessions for r in split.train + split.val)
+    holdout = [r for r in records if (r.signer_id, r.session_id) in holdout_sessions] if session_holdout else split.test
+    all_positive = sum(r.label != "BACKGROUND" for r in holdout)
+    correct = test_metrics.get("rejection_gated", {}).get("positive_accepted_correct", 0)
     report: dict[str, Any] = {
+        "input_recordings": len(records),
+        "usable_recordings": len(usable),
+        "rejected_low_evidence": len(records) - len(usable),
+        "holdout_quality_gate": {
+            "session_or_signer_holdout": session_holdout,
+            "indexed_clips": len(holdout),
+            "usable_clips": len(split.test),
+            "positive_trials": all_positive,
+            "positive_correct_after_quality_and_classifier_gates": correct,
+            "positive_correct_rate": round(correct / all_positive, 4) if all_positive else None,
+        },
         "report_type": "synthetic_phase4_dry_run" if is_synthetic else "real_phase4_baseline",
         "disclaimer": (
             "Synthetic dry-run ONLY — verifies training, rejection tuning, bundle packaging, "

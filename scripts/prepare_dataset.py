@@ -108,7 +108,7 @@ def main() -> int:
     report = _verify_and_split(records, args.landmarks_dir, is_synthetic=False)
 
     # Save exact clip assignments privately to gitignored data/processed/
-    split_obj = split_by_signer(records)
+    split_obj = split_by_signer([r for r in records if r.clip_id not in {i["clip_id"] for i in report["invalid_samples"]}])
     args.out_splits.parent.mkdir(parents=True, exist_ok=True)
     args.out_splits.write_text(
         json.dumps(
@@ -124,6 +124,11 @@ def main() -> int:
         encoding="utf-8",
     )
 
+    # Store clip-level failure details in the ignored processed directory.
+    detail_path = args.out_splits.with_name("dataset_invalid_samples.json")
+    detail_path.write_text(json.dumps(report["invalid_samples"], indent=2), encoding="utf-8")
+    from collections import Counter
+    report["invalid_reason_counts"] = dict(Counter(i["reason"] for i in report.pop("invalid_samples")))
     # Save aggregate public-safe report (no private media paths or participant PII).
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(report, indent=2), encoding="utf-8")

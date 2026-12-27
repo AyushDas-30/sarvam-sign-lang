@@ -3,6 +3,7 @@ import type {
   ActiveMode,
   CapabilitiesResponse,
   DiagnosticEvent,
+  VisionStats,
 } from "../types/api";
 import { IconSliders } from "./Icons";
 
@@ -12,6 +13,7 @@ interface DevDiagnosticsPanelProps {
   activeMode: ActiveMode | "unreachable";
   capabilities: CapabilitiesResponse | null;
   wsConnectionState: "connecting" | "connected" | "closed" | "unavailable";
+  visionStats: VisionStats | null;
   diagnostics: DiagnosticEvent[];
   onCloseSession: () => void;
   onNewSession: () => void;
@@ -23,6 +25,7 @@ export const DevDiagnosticsPanel: React.FC<DevDiagnosticsPanelProps> = ({
   activeMode,
   capabilities,
   wsConnectionState,
+  visionStats,
   diagnostics,
   onCloseSession,
   onNewSession,
@@ -92,6 +95,17 @@ export const DevDiagnosticsPanel: React.FC<DevDiagnosticsPanelProps> = ({
               <div className="kv-key">Cache Hits (this view)</div>
               <div className="kv-val">{cacheHits}</div>
             </div>
+            {visionStats && (
+              <div className="kv-item">
+                <div className="kv-key">Live Vision Metrics</div>
+                <div className="kv-val">
+                  {visionStats.measured_fps} FPS · {visionStats.last_inference_ms} ms (med{" "}
+                  {visionStats.median_inference_ms ?? "-"} ms) · dropped{" "}
+                  {visionStats.frames_dropped_stale} · acc {visionStats.accepted_events} / rej{" "}
+                  {visionStats.rejected_events}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="btn-row">
