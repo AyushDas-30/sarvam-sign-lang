@@ -1,0 +1,115 @@
+{
+  "report_type": "phase3_archived_video_extraction",
+  "feature_version": "1.0.0",
+  "indexed_videos": 161,
+  "extracted_files": 161,
+  "integrity_verified": 161,
+  "extraction_failures": 0,
+  "signer_count": 1,
+  "status_counts": {
+    "rejected_low_evidence": 54,
+    "accepted": 107
+  },
+  "per_label": {
+    "I": {
+      "rejected_low_evidence": 8,
+      "accepted": 17
+    },
+    "NEED": {
+      "accepted": 20,
+      "rejected_low_evidence": 5
+    },
+    "HELP": {
+      "rejected_low_evidence": 6,
+      "accepted": 19
+    },
+    "YES": {
+      "rejected_low_evidence": 11,
+      "accepted": 14
+    },
+    "NO": {
+      "accepted": 21,
+      "rejected_low_evidence": 4
+    },
+    "BACKGROUND": {
+      "rejected_low_evidence": 20,
+      "accepted": 16
+    }
+  },
+  "per_session": {
+    "sess01": {
+      "I": {
+        "rejected_low_evidence": 6,
+        "accepted": 9
+      },
+      "NEED": {
+        "accepted": 11,
+        "rejected_low_evidence": 4
+      },
+      "HELP": {
+        "rejected_low_evidence": 4,
+        "accepted": 11
+      },
+      "YES": {
+        "rejected_low_evidence": 11,
+        "accepted": 4
+      },
+      "NO": {
+        "accepted": 14,
+        "rejected_low_evidence": 1
+      },
+      "BACKGROUND": {
+        "rejected_low_evidence": 20,
+        "accepted": 16
+      }
+    },
+    "sess02": {
+      "I": {
+        "accepted": 8,
+        "rejected_low_evidence": 2
+      },
+      "NEED": {
+        "accepted": 9,
+        "rejected_low_evidence": 1
+      },
+      "HELP": {
+        "rejected_low_evidence": 2,
+        "accepted": 8
+      },
+      "YES": {
+        "accepted": 10
+      },
+      "NO": {
+        "rejected_low_evidence": 3,
+        "accepted": 7
+      }
+    }
+  },
+  "background_subtypes": {
+    "idle": {
+      "rejected_low_evidence": 4
+    },
+    "random_movement": {
+      "rejected_low_evidence": 6,
+      "accepted": 6
+    },
+    "unrelated_gesture": {
+      "rejected_low_evidence": 4,
+      "accepted": 8
+    },
+    "transition": {
+      "rejected_low_evidence": 2,
+      "accepted": 2
+    },
+    "partial_hands": {
+      "rejected_low_evidence": 4
+    }
+  },
+  "limitations": [
+    "Acceptance measures sufficient hand evidence, not gesture recognition accuracy.",
+    "Original frame timestamps approximated from indexed capture duration.",
+    "Single signer; no unseen signer evaluation.",
+    "All background recordings are in session 1.",
+    "Training consent recorded; public media and model weight redistribution not cleared."
+  ]
+}

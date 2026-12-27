@@ -268,6 +268,7 @@ class LiveVisionRunner:
         self.stats = LiveVisionStats()
         self._landmark_window: collections.deque[RawFrameLandmarks] = collections.deque(maxlen=max(60, WINDOW_STEPS * 2))
         self._latest_lock = threading.Lock()
+        self._release_lock = threading.Lock()
         self._latest_frame: Optional[tuple[Any, float]] = None
         self._stop_event = threading.Event()
         self._capture_thread: Optional[threading.Thread] = None
@@ -485,8 +486,11 @@ class LiveVisionRunner:
             frame, elapsed = item
             loop_start = self._clock()
             try:
-                # Extract landmarks on unflipped frame (matches Phase 3 contract).
-                landmarks = self._extractor.process_bgr(frame, elapsed, mirrored=False)
+                # Match the pilot recorder; feature normalization reverses the mirror.
+                if self.config.mirrored_preview:
+                    import cv2
+                    frame = cv2.flip(frame, 1)
+                landmarks = self._extractor.process_bgr(frame, elapsed, mirrored=self.config.mirrored_preview)
                 payload, ev = self.process_landmarks(landmarks)
                 if ev.event_type != "none" or (self.stats.windows_inferred % 5 == 0):
                     self._emit(payload)
@@ -507,45 +511,51 @@ class LiveVisionRunner:
             if spent < min_interval:
                 time.sleep(min_interval - spent)
 
-        self._release_resources()
+        # Do not close a device while its capture thread is reading it.
+        if self._capture_thread is not None:
+            self._capture_thread.join(timeout=1.5)
+        if self._capture_thread is None or not self._capture_thread.is_alive():
+            self._release_resources()
 
     def _release_resources(self) -> None:
-        cap = self._cap
-        self._cap = None
-        if cap is not None:
-            try:
-                cap.release()
-            except Exception:
-                pass
-        ext = self._extractor
-        self._extractor = None
-        if ext is not None and hasattr(ext, "close"):
-            try:
-                ext.close()
-            except Exception:
-                pass
-        self.stats.camera_opened = False
-        self.stats.devices_released = True
+        with self._release_lock:
+            released = True
+            if self._cap is not None:
+                try:
+                    self._cap.release()
+                    self._cap = None
+                except Exception:
+                    released = False
+            if self._extractor is not None:
+                try:
+                    self._extractor.close()
+                    self._extractor = None
+                except Exception:
+                    released = False
+            self.stats.camera_opened = self._cap is not None
+            self.stats.devices_released = released
 
     def stop(self) -> dict[str, Any]:
-        """Stop threads and guarantee camera + MediaPipe resources are released."""
+        """Stop worker threads and report whether resource release succeeded."""
         self._stop_event.set()
         curr = threading.current_thread()
-        if self._capture_thread is not None and self._capture_thread is not curr:
-            self._capture_thread.join(timeout=1.5)
-        if self._infer_thread is not None and self._infer_thread is not curr:
-            self._infer_thread.join(timeout=1.5)
-        self._release_resources()
-        self._started = False
-        self._capture_thread = None
-        self._infer_thread = None
-        summary = self.stats.to_dict()
+        threads = (self._capture_thread, self._infer_thread)
+        for thread in threads:
+            if thread is not None and thread is not curr:
+                thread.join(timeout=1.5)
+        alive = any(t is not None and t.is_alive() for t in threads)
+        if not alive:
+            self._release_resources()
+            self._started = False
+            self._capture_thread = None
+            self._infer_thread = None
+        else:
+            self.stats.devices_released = False
         return {
-            "event": "stopped",
-            "session_id": self.session_id,
+            "event": "stopped", "session_id": self.session_id,
             "camera_active": False,
-            "devices_released": True,
-            "stats": summary,
+            "devices_released": self.stats.devices_released,
+            "stats": self.stats.to_dict(),
         }
 
 
@@ -570,11 +580,15 @@ class VisionSessionManager:
 
     def stop_session(self, session_id: str) -> dict[str, Any]:
         with self._lock:
-            runner = self._runners.pop(session_id, None)
+            runner = self._runners.get(session_id)
         if runner is None:
             return {"stopped": False, "devices_released": True}
         res = runner.stop()
         res["stopped"] = True
+        if res.get("devices_released"):
+            with self._lock:
+                if self._runners.get(session_id) is runner:
+                    self._runners.pop(session_id, None)
         return res
 
     def stop_all(self) -> None:

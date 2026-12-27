@@ -5,6 +5,9 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import random
+import threading
+import math
 import time
 from typing import Any, Callable, TypeVar
 
@@ -118,6 +121,7 @@ class SarvamService:
         self.faults = faults or MockFaultConfig()
         self._sdk_client = sdk_client
         self.usage_log: list[UsageEvent] = []
+        self._request_budget = threading.local()
 
     def _record_usage(
         self,
@@ -140,6 +144,8 @@ class SarvamService:
             input_units=input_units,
         )
         self.usage_log.append(event)
+        if len(self.usage_log) > 256:
+            del self.usage_log[:-256]
         # Log ONLY non-sensitive metadata — never prompts, transcripts, texts, or keys.
         logger.info(
             "sarvam_call service=%s model=%s mode=%s status=%s latency_ms=%.2f cache_hit=%s",
@@ -173,21 +179,34 @@ class SarvamService:
             self._sdk_client = SarvamAI(api_subscription_key=self.settings.sarvam_api_key)
         return self._sdk_client
 
+    def _request_options(self) -> dict[str, int]:
+        deadline = getattr(self._request_budget, "deadline", None)
+        remaining = self.settings.timeout_seconds if deadline is None else deadline - time.monotonic()
+        if remaining < 1:
+            raise TimeoutError_("Request budget exhausted.")
+        # The SDK otherwise retries independently of our policy.
+        return {"timeout_in_seconds": max(1, math.floor(remaining)), "max_retries": 0}
+
     def _run_with_bounded_retry(self, service: str, fn: Callable[[], T], *, allow_retry: bool = True) -> T:
-        attempts = 1 + (self.settings.max_retries if allow_retry else 0)
-        last_err: SarvamIntegrationError | None = None
-        for attempt in range(attempts):
-            try:
-                return fn()
-            except Exception as raw_exc:
-                err = _classify_sdk_error(raw_exc, service)
-                last_err = err
-                if not err.retryable or attempt >= attempts - 1:
-                    raise err from raw_exc
-                if err.retry_after_seconds is not None and err.retry_after_seconds <= 1.0:
-                    time.sleep(err.retry_after_seconds)
-        assert last_err is not None
-        raise last_err
+        attempts = 1 + (min(1, max(0, self.settings.max_retries)) if allow_retry else 0)
+        deadline = time.monotonic() + self.settings.timeout_seconds
+        self._request_budget.deadline = deadline
+        try:
+            for attempt in range(attempts):
+                try:
+                    return fn()
+                except Exception as raw_exc:
+                    err = _classify_sdk_error(raw_exc, service)
+                    if not err.retryable or attempt >= attempts - 1:
+                        raise err from raw_exc
+                    retry_after = err.retry_after_seconds or 0
+                    delay = max(0.25 * (2 ** attempt) + random.uniform(0, 0.25), retry_after)
+                    if not math.isfinite(delay) or delay + 1 > deadline - time.monotonic():
+                        raise err from raw_exc
+                    time.sleep(delay)
+            raise AssertionError("Unreachable retry loop")
+        finally:
+            self._request_budget.deadline = None
 
     def draft_sentence(
         self,
@@ -243,7 +262,7 @@ class SarvamService:
                         temperature=0.0,
                         max_tokens=self.settings.max_output_tokens_draft,
                         response_format={"type": "json_object"},
-                        request_options={"timeout_in_seconds": int(self.settings.timeout_seconds)},
+                        request_options=self._request_options(),
                     )
                     return resp.choices[0].message.content
 
@@ -312,7 +331,7 @@ class SarvamService:
                         "source_language_code": source_lang,
                         "target_language_code": target_lang,
                         "model": model,
-                        "request_options": {"timeout_in_seconds": int(self.settings.timeout_seconds)},
+                        "request_options": self._request_options(),
                     }
                     if formal and model == "sarvam-translate:v1":
                         kwargs["mode"] = "formal"
@@ -382,7 +401,7 @@ class SarvamService:
                         pace=pace,
                         model=model,
                         output_audio_codec="wav",
-                        request_options={"timeout_in_seconds": int(self.settings.timeout_seconds)},
+                        request_options=self._request_options(),
                     )
                     audios = getattr(resp, "audios", None)
                     if not audios or not audios[0]:
@@ -466,7 +485,7 @@ class SarvamService:
                         model=model,
                         mode=stt_mode,
                         language_code=None if source_hint == "auto" else source_hint,
-                        request_options={"timeout_in_seconds": int(self.settings.timeout_seconds)},
+                        request_options=self._request_options(),
                     )
                     text = getattr(resp, "transcript", "") or ""
                     lang = getattr(resp, "language_code", None) or source_hint or "unknown"
@@ -575,7 +594,7 @@ class SarvamService:
                         temperature=0.0,
                         max_tokens=self.settings.max_output_tokens_concepts,
                         response_format={"type": "json_object"},
-                        request_options={"timeout_in_seconds": int(self.settings.timeout_seconds)},
+                        request_options=self._request_options(),
                     )
                     return resp.choices[0].message.content
 

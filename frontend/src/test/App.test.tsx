@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import App from "../App";
@@ -410,5 +410,30 @@ describe("SignSetu Phase 2 Interface", () => {
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: /Show Message/i })).not.toBeInTheDocument();
+  });
+});
+
+
+describe("Post-pilot session safety", () => {
+  it("ignores speech returned after token changes", async () => {
+    const user = userEvent.setup();
+    const base = makeFakeClient();
+    let resolve!: (value: Awaited<ReturnType<SignSetuApiClient["speakDraft"]>>) => void;
+    const pending = new Promise<Awaited<ReturnType<SignSetuApiClient["speakDraft"]>>>(r => { resolve = r; });
+    const client = makeFakeClient({ speakDraft: vi.fn(() => pending) });
+    const play = vi.mocked(HTMLMediaElement.prototype.play);
+    play.mockClear();
+    render(<App apiClient={client} disableWebSocket />);
+    await screen.findByText(/Camera recognition unavailable/i);
+    await user.click(screen.getByRole("button", { name: "+ I" }));
+    await user.click(screen.getByRole("button", { name: /Review & Draft/i }));
+    await screen.findByText("I need help.");
+    await user.click(screen.getByRole("button", { name: /Confirm & Speak/i }));
+    await waitFor(() => expect(client.speakDraft).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "+ HELP" }));
+    const response = await base.speakDraft({session_id:"s", draft_id:"draft-1", revision:3, confirmed:true});
+    await act(async () => { resolve(response); await pending; });
+    expect(play).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /Confirm & Speak/i })).toBeDisabled();
   });
 });

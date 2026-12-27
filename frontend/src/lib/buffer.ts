@@ -22,7 +22,7 @@ export function appendToken(
   options: { eventId?: string; source?: "manual" | "camera" } = {},
 ): ClientBufferState {
   const cleaned = gloss.trim();
-  if (!cleaned) return state;
+  if (!cleaned || state.tokens.length >= 50) return state;
 
   const source = options.source ?? "manual";
   if (options.eventId && state.seenEventIds.includes(options.eventId)) {

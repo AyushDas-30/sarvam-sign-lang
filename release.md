@@ -104,3 +104,20 @@ If a live service fails, keep the draft and show an explicitly labeled previous 
 - [ ] Open the public repo and demo link signed out. Verify captions, playback and any optional hosted link. Clearly describe whether the hosted version has camera support.
 - [ ] Check Discord for the **separate final submission**. Send the correct entry and verify receipt. Target **29 Dec at 18:00 IST**. Official deadline **30 Dec 2026 at 00:00 IST**.
 - [ ] Keep the submitted commit, timestamp and receipt privately. If confirmation is missing, contact the organizers before the deadline.
+
+
+## Post-pilot local evidence (27 Dec 2026)
+
+- [x] Extracted and integrity-checked 161 real indexed MP4s; 107 passed the existing hand-evidence gate, 54 were rejected.
+- [x] Trained and reloaded a private 200-tree Random Forest bundle (0.2.0-s01-local).
+- [x] Split usable recordings into 52 train, 13 validation and 42 test. Session 2 was held out. Thresholds tuned on validation only (0.45 confidence, 0.15 margin).
+- [x] Replayed 42 usable held-out feature tensors through the actual local model. 15 correctly accepted, 19 rejected, 8 wrongly accepted. With eight failed evidence gates included, correct acceptance is 15/50.
+- [x] Verified model capabilities and mock English, Hindi and Odia exchanges through the local API; no actual speech or network inference claimed.
+- [x] Final regression: 77 backend tests, 16 frontend tests, TypeScript/Vite production build, tracked-repository security and Markdown link audit passed.
+- [x] Added stale speech/caption guards, bounded session storage/cache/telemetry, serialized edit sync, retry jitter and SDK retry disabling, bounded upload read, threaded caption processing, camera queue changes, truthful release reporting and UTF-8 CLI output.
+- [ ] Physical webcam index 0 was unavailable on this machine; retest with demo hardware. Manual fallback, stop and WebSocket ping were verified.
+- [ ] Live Sarvam API and microphone/audio review need an authorized key and physical rehearsal.
+- [ ] Collect an independent signer and held-out background examples. Only one signer and no final background samples are currently available. Do not present this pilot as reliable ISL recognition.
+- [ ] Sign clips and model publication remain blocked by missing redistribution clearances. Caption-only mode is intentional.
+
+Reports: [extraction](models/reports/phase3_video_extraction_report.json), [baseline](models/reports/phase4_baseline_report.json), [integration](models/reports/post_pilot_integration_report.json).

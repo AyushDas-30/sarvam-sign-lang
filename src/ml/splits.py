@@ -12,6 +12,7 @@ Rules:
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+import random
 from dataclasses import dataclass
 from typing import Any
 
@@ -207,9 +208,23 @@ def split_by_signer(
                     test.extend(by_recording[rid])
                 else:
                     train.extend(by_recording[rid])
+            # Preserve the later session for final testing. Reserve recording
+            # groups from the earlier session for class-stratified validation.
+            grouped = defaultdict(list)
+            for rec in train:
+                grouped[rec.label].append(rec.recording_id)
+            rng = random.Random(42)
+            validation_ids = set()
+            for label in sorted(grouped):
+                ids = sorted(set(grouped[label]))
+                rng.shuffle(ids)
+                if len(ids) >= 2:
+                    validation_ids.update(ids[:max(1, round(len(ids) * 0.2))])
+            val = [r for r in train if r.recording_id in validation_ids]
+            train = [r for r in train if r.recording_id not in validation_ids]
             warnings.append(
                 f"Single signer '{only_signer}' with 2 sessions: test uses session '{test_sess}'; "
-                "no separate validation session available."
+                "validation holds out recording groups within the earlier session."
             )
         else:
             # Single session -> deterministic recording holdout only.

@@ -36,8 +36,8 @@ class ConversationPipeline:
     ) -> None:
         self.settings = settings
         self.sarvam = sarvam or SarvamService(settings)
-        self.sessions = SessionManager(default_target_lang=settings.default_target_lang)
         self.vision_manager = vision_manager or VisionSessionManager()
+        self.sessions = SessionManager(default_target_lang=settings.default_target_lang, on_evict=self.vision_manager.stop_session)
 
     def get_capabilities(self) -> dict[str, Any]:
         """Report honest model/camera/clip/language/mode availability."""
@@ -103,7 +103,7 @@ class ConversationPipeline:
 
         with state.lock:
             # If caller passes an explicit older revision than the current buffer, reject immediately.
-            if request_revision is not None and request_revision < state.buffer.revision:
+            if request_revision is not None and request_revision != state.buffer.revision:
                 raise StaleRevisionError(
                     "Draft request is stale because tokens or language changed.",
                     recovery_action="Request a fresh draft for the current tokens.",
@@ -120,6 +120,7 @@ class ConversationPipeline:
                     recovery_action="Select at least one manual sign token before drafting.",
                 )
             state.invalidate_drafts()
+            generation = state.generation
 
         # Check session-scoped draft cache (safe, non-sensitive key).
         translate_model = (
@@ -135,7 +136,8 @@ class ConversationPipeline:
             formal=formal,
         )
 
-        cached = state.cache.drafts.get(cache_key)
+        with state.lock:
+            cached = state.cache.drafts.get(cache_key)
         cache_hit = False
         if cached is not None:
             source_sentence = cached["source_sentence"]
@@ -157,8 +159,8 @@ class ConversationPipeline:
             source_sentence = draft_out.sentence
             translated_text = translation.translated_text
             unsupported = list(draft_out.unsupported_concepts)
-            # Store in session cache only.
-            state.cache.drafts[cache_key] = {
+            # Build cache entry; publish only if session is still current.
+            entry = {
                 "source_sentence": source_sentence,
                 "translated_text": translated_text,
                 "warnings": list(warnings),
@@ -167,12 +169,16 @@ class ConversationPipeline:
 
         # Re-check revision after slow call finishes — NEVER overwrite newer edits (T06)!
         with state.lock:
-            if state.buffer.revision != active_revision:
+            if state.closed or self.sessions.get(session_id) is not state or state.generation != generation or state.buffer.revision != active_revision:
                 raise StaleRevisionError(
                     "Draft response arrived after tokens or language changed and was discarded.",
                     recovery_action="Review your updated tokens and request a new draft.",
                 )
 
+            if not cache_hit:
+                state.cache.drafts[cache_key] = entry
+                while len(state.cache.drafts) > 32:
+                    state.cache.drafts.pop(next(iter(state.cache.drafts)))
             draft_id = uuid.uuid4().hex
             record = DraftRecord(
                 draft_id=draft_id,
@@ -190,6 +196,8 @@ class ConversationPipeline:
             )
             state.drafts[draft_id] = record
             state.latest_draft_id = draft_id
+            while len(state.drafts) > 32:
+                state.drafts.pop(next(iter(state.drafts)))
 
         return {
             "draft_id": record.draft_id,
@@ -217,6 +225,8 @@ class ConversationPipeline:
         state = self.sessions.get_or_create(session_id)
         with state.lock:
             if target_lang is not None:
+                if target_lang.strip() not in INITIAL_LANGUAGE_MATRIX:
+                    raise UnsupportedOptionError("Unsupported target language.")
                 state.buffer.set_target_lang(target_lang.strip())
             if glosses is not None:
                 state.buffer.replace_all(glosses, source="manual")
@@ -269,6 +279,7 @@ class ConversationPipeline:
                     "Draft revision is outdated; speech playback was blocked.",
                     recovery_action="Draft changed after review. Confirm the latest draft before speaking.",
                 )
+            generation = state.generation
             lang = record.target_lang
             text_to_speak = override_text.strip() if override_text and override_text.strip() else record.translated_text
 
@@ -283,36 +294,31 @@ class ConversationPipeline:
             voice=chosen_voice,
             pace=pace,
         )
-        cached = state.cache.audio.get(audio_key)
-        if cached is not None:
-            state.cache.audio_hits += 1
-            return TTSResult(
-                audio_base64=cached["audio_base64"],
-                mime_type=cached["mime_type"],
-                language_code=lang,
-                voice=chosen_voice,
-                pace=pace,
-                model=self.settings.tts_model,
-                duration_ms=cached.get("duration_ms"),
-                cache_hit=True,
-                mode=self.settings.active_mode,
-            )
+        with state.lock:
+            if state.closed or state.generation != generation or self.sessions.get(session_id) is not state:
+                raise StaleRevisionError("Speech was cancelled before synthesis.")
+            cached = state.cache.audio.get(audio_key)
+            if cached is not None and not state.closed and state.generation == generation and self.sessions.get(session_id) is state:
+                state.cache.audio_hits += 1
+                return TTSResult(
+                    audio_base64=cached["audio_base64"], mime_type=cached["mime_type"],
+                    language_code=lang, voice=chosen_voice, pace=pace,
+                    model=self.settings.tts_model, duration_ms=cached.get("duration_ms"),
+                    cache_hit=True, mode=self.settings.active_mode,
+                )
 
         result = self.sarvam.synthesize_speech(
-            text_to_speak,
-            language_code=lang,
-            voice=chosen_voice,
-            pace=pace,
+            text_to_speak, language_code=lang, voice=chosen_voice, pace=pace,
         )
-        # Do not cache if the session was closed/edited during synthesis.
-        if self.sessions.get(session_id) is state:
-            with state.lock:
-                if state.buffer.revision == revision:
-                    state.cache.audio[audio_key] = {
-                        "audio_base64": result.audio_base64,
-                        "mime_type": result.mime_type,
-                        "duration_ms": result.duration_ms,
-                    }
+        with state.lock:
+            if state.closed or self.sessions.get(session_id) is not state or state.generation != generation or state.buffer.revision != revision:
+                raise StaleRevisionError("Speech response discarded because the reviewed draft changed or session closed.")
+            state.cache.audio[audio_key] = {
+                "audio_base64": result.audio_base64, "mime_type": result.mime_type,
+                "duration_ms": result.duration_ms,
+            }
+            while len(state.cache.audio) > 8:
+                state.cache.audio.pop(next(iter(state.cache.audio)))
         return result
 
     def caption_audio(
@@ -327,6 +333,9 @@ class ConversationPipeline:
         """Transcribe short reply audio; cleans up any temp data immediately."""
         state = self.sessions.get_or_create(session_id)
         temp_file = None
+        with state.lock:
+            state.caption_generation += 1
+            generation = state.caption_generation
         try:
             # Verify no audio persists when PERSIST_AUDIO=false; keep processing strictly in memory.
             result = self.sarvam.transcribe_audio(
@@ -336,6 +345,8 @@ class ConversationPipeline:
                 stt_mode=stt_mode,
             )
             with state.lock:
+                if state.closed or self.sessions.get(session_id) is not state or state.caption_generation != generation:
+                    raise StaleRevisionError("Caption response discarded because session or reply changed.")
                 state.last_caption = result.transcript
             return result
         finally:
@@ -359,11 +370,16 @@ class ConversationPipeline:
         session_id: str,
         event_id: str,
         label: str,
+        allow_create: bool = True,
     ) -> dict[str, Any]:
         """Append a deduplicated camera token into the unified session buffer."""
-        state = self.sessions.get_or_create(session_id)
+        state = self.sessions.get_or_create(session_id) if allow_create else self.sessions.get(session_id)
+        if state is None:
+            return {"session_id": session_id, "appended": False, "glosses": []}
         with state.lock:
-            appended = state.buffer.append(label, event_id=event_id, source="camera")
+            if state.closed or self.sessions.get(session_id) is not state:
+                return {"session_id": session_id, "appended": False, "glosses": []}
+            appended = len(state.buffer.tokens) < 50 and state.buffer.append(label, event_id=event_id, source="camera")
             if appended:
                 state.invalidate_drafts()
             return {

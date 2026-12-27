@@ -1,0 +1,38 @@
+{
+  "real_bundle_version": "0.2.0-s01-local",
+  "heldout_feature_replay": {
+    "tested": 42,
+    "rejected": 19,
+    "correct": 15,
+    "wrong": 8
+  },
+  "recognition_inference_ms": {
+    "median": 14.18,
+    "p95": 17.13
+  },
+  "checks": {
+    "capabilities": true,
+    "foreign_origin_mutation_blocked": true,
+    "od-IN_mock_exchange": true,
+    "hi-IN_mock_exchange": true,
+    "en-IN_mock_exchange": true
+  },
+  "physical_camera": "Unavailable: camera index 0 could not be opened; fallback and WS ping after stop verified.",
+  "live_sarvam": "Not tested: no API key present. English/Hindi/Odia exchange uses mock services.",
+  "verified_clips": 0,
+  "scope": "Replayed real held-out feature tensors through actual model; token correction and conversation tested via local API; not live signing or speech.",
+  "automated_checks": {
+    "backend": {
+      "passed": 77,
+      "total": 77
+    },
+    "frontend": {
+      "passed": 16,
+      "total": 16
+    },
+    "frontend_production_build": "passed",
+    "mock_cli_odia": "passed",
+    "mock_cli_hindi": "passed",
+    "tracked_repository_security_and_markdown_links": "passed"
+  }
+}

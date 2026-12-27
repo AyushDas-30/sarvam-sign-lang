@@ -4,7 +4,7 @@
 
 SignSetu is a limited-vocabulary, two-way communication assistant for a college help desk. A Deaf student selects (or, in Phases 3–5, signs) deliberate isolated glosses, reviews and confirms the proposed sentence in English, Hindi, or Odia, and plays speech output via Bulbul. The staff member's spoken reply is transcribed via Saaras as a full caption first, then mapped strictly to rights-cleared local sign clips when available.
 
-> **Current status (27 Dec 2026):** **Phases 0–2, 3 (pipeline), 4 (pipeline), 5 (integration), and 6 (reliability checks)** are implemented and verified in zero-network mock and offline demo modes on branch `phase-5`. Live Sarvam execution is wired against `sarvamai==0.1.52` and activates once you add `SARVAM_API_KEY` to `.env`. Human pilot recordings (`S01` baseline) live on unmerged branch `phase3-4-data-baseline`.
+> **Current local status (27 Dec 2026):** The pipeline is verified in mock and offline modes. A private real S01 pilot model (five signs) was trained from 161 indexed videos and installed locally in ignored `models/current/`. A fresh checkout requires the privately authorized dataset or model bundle. Correct acceptance after both quality and classifier gates is 15/50 (30%); 8 of 42 usable test clips received a wrong accepted label. Review and manual correction remain essential. No unseen-signer or final background test, no verified public clips, and no live API/hardware pass yet. For live Sarvam, set `SARVAM_API_KEY`, `MOCK_SARVAM=false`, and `OFFLINE_DEMO_MODE=false` in local `.env`.
 
 ## Architecture
 
@@ -95,3 +95,43 @@ Open `http://127.0.0.1:5173` once both services are running.
 - [Architecture decisions](docs/arch_graph.md)
 - [Backlog](docs/futher_features.md)
 - [Hackathon reference](SARVAM_HACKATHON_2026.md)
+
+## Rebuild landmarks from an archived pilot
+
+Keep the consented original MP4s and their unchanged index in the ignored
+`data/raw/` directory. The extractor requires the recorder's metadata and
+the local MediaPipe task files. Run a small check first, then the full batch.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/extract_video_landmarks.py --sample-per-label 1 --landmarks-dir data/landmarks/step2_smoke
+.\.venv\Scripts\python.exe scripts/extract_video_landmarks.py
+```
+
+The output uses the existing `(30, 142)` feature contract and metadata IDs.
+The recorder writes MP4s at 30 FPS, so the extractor approximates original
+timestamps by evenly spacing frames over the indexed capture duration.
+Low-evidence clips are saved with `accepted=false`; the current dataset
+preparation and training scripts exclude them. Inspect quality by label
+(including background) before training. Extraction failures produce a
+nonzero exit status. Use `--overwrite` explicitly to rebuild existing output.
+Neither videos nor generated landmarks belong in Git.
+
+
+### Local pilot training and evaluation
+
+After extracting all features, run the following. Dataset preparation returns
+nonzero when individual clips are rejected; inspect the report before training.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/prepare_dataset.py
+.\.venv\Scripts\python.exe scripts/train_baseline.py --bundle-version 0.2.0-s01-local
+```
+
+A clean install uses `opencv-contrib-python` (required by MediaPipe), which
+also provides the OpenCV base modules. Avoid installing both OpenCV wheels in
+the same new environment. The private bundle loads from `models/current/`.
+Check `/capabilities` before starting the camera. See the measured
+[dataset](models/reports/phase3_video_extraction_report.json),
+[baseline](models/reports/phase4_baseline_report.json) and
+[local integration](models/reports/post_pilot_integration_report.json) reports.
+Training consent does not authorize redistribution of videos or weights.

@@ -186,7 +186,9 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
   const cameraReason =
     visionStatus?.reason ||
     capabilities?.camera_status_reason ||
-    "Camera recognition model is not installed yet (Phases 3–5). Manual sign selection is active.";
+    (cameraAvailable
+      ? "Limited-vocabulary pilot model. Check every predicted sign and correct uncertain tokens."
+      : "Camera recognition model is not installed yet. Manual sign selection is active.");
 
   const canDraft =
     tokens.length > 0 &&

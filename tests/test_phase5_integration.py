@@ -74,13 +74,19 @@ class _FakeExtractor:
         base = self._seq[self._idx % len(self._seq)]
         ts = (self._idx / self._fixed_fps) if self._fixed_fps else timestamp_s
         self._idx += 1
+        def oriented(points):
+            if points is None or not mirrored:
+                return points
+            flipped = points.copy()
+            flipped[:, 0] = 1.0 - flipped[:, 0]
+            return flipped
         return RawFrameLandmarks(
             timestamp_s=ts,
             frame_width=base.frame_width,
             frame_height=base.frame_height,
-            left_hand=base.left_hand,
-            right_hand=base.right_hand,
-            pose=base.pose,
+            left_hand=oriented(base.left_hand),
+            right_hand=oriented(base.right_hand),
+            pose=oriented(base.pose),
             mirrored=mirrored,
         )
 
