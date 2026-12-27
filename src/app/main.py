@@ -282,6 +282,12 @@ def create_app(
                         active_session_id = None
                     else:
                         stopped = {"event": "stopped", "camera_active": False, "devices_released": True}
+                    # Discard any queued pre-stop frames so client receives `stopped` immediately.
+                    while not outbound_queue.empty():
+                        try:
+                            outbound_queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
                     await _safe_send(stopped)
                     await ws.close()
                     return

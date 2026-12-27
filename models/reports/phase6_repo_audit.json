@@ -1,0 +1,16 @@
+{
+  "report_type": "phase6_repo_security_and_link_audit",
+  "tracked_file_count": 87,
+  "forbidden_tracked_files": [],
+  "secret_pattern_hits": [],
+  "metadata_email_hits": [],
+  "git_history_env_files": [],
+  "broken_markdown_links": [
+    {
+      "file": "guide.md",
+      "target": "review.md"
+    }
+  ],
+  "security_checks_passed": true,
+  "all_links_resolved": false
+}

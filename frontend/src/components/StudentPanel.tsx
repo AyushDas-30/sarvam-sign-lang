@@ -335,7 +335,7 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
                 <IconInfo />
                 <div className="banner-body">
                   <strong>Ready to review?</strong>
-                  <span>Pause detected. Review your tokens and press Request Draft — speech is never sent automatically.</span>
+                  <span>Pause detected. Review your tokens and press Review &amp; Draft — speech is never sent automatically.</span>
                 </div>
               </div>
             )}

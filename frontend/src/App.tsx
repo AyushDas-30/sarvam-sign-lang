@@ -287,7 +287,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
             );
           } else if (parsed.event === "suggest_review") {
             setVisionReviewSuggested(true);
-            setVisionNotice("Pause detected — review tokens and press Request Draft (never auto-speaks).");
+            setVisionNotice("Pause detected — review tokens and press Review & Draft (never auto-speaks).");
           } else if (parsed.event === "camera_lost" || parsed.event === "error") {
             setCameraActive(false);
             setCameraPreviewUrl(null);

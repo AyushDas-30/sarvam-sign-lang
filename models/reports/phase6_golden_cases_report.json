@@ -1,0 +1,209 @@
+{
+  "report_type": "phase6_golden_cases_mock_contract_check",
+  "disclaimer": "Automated contract checks run in MOCK_SARVAM=true mode only. human_reviewed is false for all 20 cases until fluent English/Hindi/Odia reviewers inspect live Sarvam outputs.",
+  "total_cases": 20,
+  "automated_passed": 20,
+  "human_reviewed_count": 0,
+  "cases": [
+    {
+      "id": "G01",
+      "category": "affirmative",
+      "target_lang": "od-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 0,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G02",
+      "category": "negation",
+      "target_lang": "od-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 0,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G03",
+      "category": "polite_request",
+      "target_lang": "hi-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 0,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G04",
+      "category": "question",
+      "target_lang": "en-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 0,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G05",
+      "category": "number",
+      "target_lang": "od-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 0,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G06",
+      "category": "room_number",
+      "target_lang": "hi-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 0,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G07",
+      "category": "proper_name",
+      "target_lang": "en-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 0,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G08",
+      "category": "negation_contrast",
+      "target_lang": "hi-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 0,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G09",
+      "category": "affirmative_ack",
+      "target_lang": "en-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 0,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G10",
+      "category": "negation_double",
+      "target_lang": "od-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 0,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G11",
+      "category": "gratitude",
+      "target_lang": "hi-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 0,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G12",
+      "category": "name_and_number",
+      "target_lang": "od-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 0,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G13",
+      "category": "number_action",
+      "target_lang": "en-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 0,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G14",
+      "category": "role_reversal",
+      "target_lang": "hi-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 0,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G15",
+      "category": "role_direction",
+      "target_lang": "hi-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 0,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G16",
+      "category": "ambiguous_short",
+      "target_lang": "od-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 1,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G17",
+      "category": "contradiction",
+      "target_lang": "en-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 2,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G18",
+      "category": "unknown_token",
+      "target_lang": "od-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 3,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G19",
+      "category": "mixed_negation_number",
+      "target_lang": "en-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 0,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    },
+    {
+      "id": "G20",
+      "category": "complex_name_number",
+      "target_lang": "od-IN",
+      "automated_pass": true,
+      "missing_must_preserve": [],
+      "warning_count": 0,
+      "requires_confirmation": true,
+      "human_reviewed": false
+    }
+  ]
+}

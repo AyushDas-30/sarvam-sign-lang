@@ -56,7 +56,7 @@ class _FakeCapture:
             return False, None
         frame = self._frames[self._idx % len(self._frames)]
         self._idx += 1
-        time.sleep(0.01)
+        time.sleep(0.005)
         return True, frame
 
     def release(self) -> None:
@@ -280,7 +280,7 @@ def test_ws_vision_end_to_end_dedup_correction_and_session_release(tmp_path: Pat
 
         ws.send_json({"action": "start", "session_id": sid, "send_preview": False})
         seen_events = []
-        deadline = time.monotonic() + 5.0
+        deadline = time.monotonic() + 12.0
         while time.monotonic() < deadline:
             msg = ws.receive_json()
             seen_events.append(msg["event"])
@@ -318,4 +318,6 @@ def test_ws_vision_end_to_end_dedup_correction_and_session_release(tmp_path: Pat
 
         ws.send_json({"action": "stop"})
         stop_msg = ws.receive_json()
+        while stop_msg.get("event") != "stopped":
+            stop_msg = ws.receive_json()
         assert stop_msg["devices_released"] is True

@@ -113,6 +113,27 @@ Measured results, phase status, and blockers. Dates in IST. Leave unmeasured val
 - **Still pending / unmeasured**:
   - Live webcam human hold/repeat/correction/rejection test on the merged `phase3-4-data-baseline` `S01` real bundle (`models/current/`).
   - Uncached live Sarvam API conversation & Indus credit measurement (awaiting `SARVAM_API_KEY`).
+
+## Phase 6 · Reliability — Status (27 Dec 2026)
+
+- **Built & pushed on branch `phase-5`** (keeping `main` and `phase3-4-data-baseline` untouched).
+- **Bugs & inconsistencies caught and fixed during Phase 6**:
+  1. `src/sarvam/mocks.py`: golden case `G10` (`["NO", "I", "NO", "UNDERSTAND"]`) omitted `"not"` — fixed to `"No, I do not understand."` (**20/20** automated golden contract checks now pass; `human_reviewed: false` honestly recorded in `models/reports/phase6_golden_cases_report.json`).
+  2. `src/app/main.py`: `WS /vision` now flushes stale queued pre-stop frames before emitting `stopped` so clients immediately receive `devices_released: true`.
+  3. `frontend/src/components/StudentPanel.tsx` & `App.tsx`: review-suggestion banner said *"Request Draft"* instead of actual button label **"Review & Draft"** — aligned both copy strings.
+  4. `README.md`: refreshed stale Phase 0–2 wording, `WS /vision` docs, `npm ci`, `download_mediapipe_models.py`, and `audit_repo.py` commands.
+  5. `frontend/vite.config.ts`: raised Vitest `testTimeout` to `15000ms` to prevent Windows parallel jsdom timeouts.
+- **Verification results (27 Dec 2026 IST)**:
+  - `scripts/audit_repo.py` (`models/reports/phase6_repo_audit.json`): **87 tracked files**, zero forbidden files, zero secrets, zero metadata emails, zero `.env` in Git history (`security_checks_passed: true`). One pre-existing broken link noted in `guide.md` (`review.md`, archived outside this repo).
+  - `pip check`: `No broken requirements found.`
+  - `.\.venv\Scripts\python.exe -m pytest -v`: **57 passed** across Phases 0–6 (after `WS /vision` stop-flush fix; `test_phase6_reliability.py` 5/5 + `test_phase5_integration.py` 4/4 re-verified).
+  - Frontend: `typecheck` (`tsc --noEmit`) passed, `vitest run` **15/15 passed** across 4 test files (including `accessibility_phase6.test.tsx`), `vite build` succeeded (`dist/assets/index-BN6tfGeP.js 285.35 kB`).
+  - **Fresh clean-directory smoke (`T16`)**: extracted `git archive HEAD` into a temp directory and ran `smoke_conversation.py --mock --lang od-IN` and `--lang hi-IN` (`exit: 0`).
+  - **Resource snapshot**: `15.43 GB` total RAM (`2.29 GB` free during concurrent test run); 40 repeated create-draft-speak-close sessions stayed well below `5 MB` delta via `tracemalloc`.
+- **Still pending human / live checks**:
+  - Fluent human review of `data/metadata/golden_cases.json` (`human_reviewed: 0/20`) on live Sarvam 105B / Mayura outputs.
+  - Real hardware browser screen-reader check & physical webcam/mic demo rehearsal.
+  - Live `SARVAM_API_KEY` smoke test & Indus credit delta.
 - **Real human data status (still pending)**:
   - Pilot human ISL recordings (`I`, `NEED`, `HELP`, `YES`, `NO` + `BACKGROUND` subtypes): **0 recorded yet** (require signer verification, private consent in `data/private/`, and physical webcam capture via `scripts/record_pilot.py`).
   - Rights-cleared reference clips in `assets/sign_cards/manifest.json`: **0 yet**.
