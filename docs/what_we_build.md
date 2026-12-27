@@ -93,6 +93,26 @@ Measured results, phase status, and blockers. Dates in IST. Leave unmeasured val
   - `.\.venv\Scripts\python.exe -m pytest -v` → **48 passed** (Phases 0–4, including `test_phase4_ml.py` covering augmentation, RF train/tune/eval/bundle round-trip, incompatible-bundle rejections, `T03` hold-release-repeat decision logic, and `T04` noise rejection + no auto-speech).
   - `scripts/train_baseline.py --synthetic-dry-run` → exited 0; 108 synthetic clips across 3 synthetic signers (`signer_disjoint_3way`, zero leakage); report saved to `models/reports/phase4_synthetic_dryrun_report.json` (explicitly labeled synthetic dry-run only — **not** deployed to `models/current/` and **not** counted as real ISL accuracy).
 - **Real recognition metrics**: **Unmeasured** (awaiting consented Phase 3 pilot recordings). `GET /capabilities` remains `camera_recognition_available: false` until a real non-synthetic bundle is installed in `models/current/`.
+
+## Phase 5 · Integration — Status (27 Dec 2026)
+
+- **Built on `main` (`fddd8bc`) without merging `phase3-4-data-baseline` (`7073352`)** per user instruction, keeping zero file overlap with `recorder.py`, `record_pilot.py`, `splits.py`, and `train_baseline.py` so the branch merges cleanly later.
+- **Backend live vision (`src/vision/live.py`, `src/pipeline/conversation.py`, `src/app/main.py`)**:
+  - `inspect_model_bundle_status`: validates `models/current/` using `load_model_bundle(allow_synthetic=False)` so synthetic/corrupt/incompatible bundles are refused honestly in `GET /capabilities` (and `BACKGROUND` is excluded from `recognizable_labels`).
+  - `LiveVisionRunner`: local OpenCV capture (prefers `dshow` with frame-read check on Windows) + MediaPipe Tasks extractor (unflipped input) + shared `(30, 142)` window extractor + `ModelBundle` + `GestureDecisionEngine`. Uses a single-slot latest-frame buffer (discards stale frames if inference lags), zero cloud calls on the camera loop, optional throttled loopback-only JPEG preview, and guaranteed device release on stop, disconnect, camera loss, or `DELETE /session`.
+  - `VisionSessionManager` + `WS /vision`: supports `start`, `stop`, `reset`, `ping` with strict origin validation, lock-serialized outbound sends, server-side `event_id` deduplication into the unified session buffer, and automatic camera release on `DELETE /session`.
+- **Frontend live camera integration (`frontend/src/`)**:
+  - Updated `types/api.ts`, `StudentPanel.tsx`, `DevDiagnosticsPanel.tsx`, `App.tsx`, and `app.css` with Start/Stop Local Camera controls, loopback preview + framing guide, live `Idle/Candidate/Accepted/Review` state, top-3 candidate confidence bars, review-only pause banner (never auto-speaks), camera-lost fallback keeping existing edited tokens, and deduplicated status notices.
+  - Accepted camera tokens flow into the exact same `appendToken(..., { eventId, source: "camera" })` buffer with `Cam` badges, identical Replace/Move/Undo/Remove editing, and draft invalidation.
+- **Automated verification (27 Dec 2026 IST)**:
+  - `.\.venv\Scripts\python.exe -m pytest -v` → **52 passed** across Phases 0–5 (48 prior + 4 in `tests/test_phase5_integration.py`, covering synthetic/corrupt bundle rejection, hold-release-repeat + missing-hand abstention, camera loss fallback + release, and end-to-end `WS /vision` dedup + draft/speak + `DELETE /session` camera release).
+  - `npm --prefix frontend ci`, `typecheck`, `vitest run` (**14 passed** including `vision_phase5.test.tsx`), and `vite build` (`dist/assets/index-DiTN41aY.js 285.34 kB`).
+- **Measured local stage latency (`models/reports/phase5_latency_report.json`)**:
+  - Hardware: Windows 11, Python 3.13.5, Intel64 Family 6 Model 170 Stepping 4.
+  - Local feature extraction + Random Forest (200 trees) + `GestureDecisionEngine` (60 warm synthetic windows; excludes MediaPipe frame capture & live Sarvam cloud calls): cold **49.592 ms**, warm median **59.546 ms**, p95 **121.652 ms**, min **32.937 ms**, max **746.801 ms** (`16.79 Hz` theoretical ceiling).
+- **Still pending / unmeasured**:
+  - Live webcam human hold/repeat/correction/rejection test on the merged `phase3-4-data-baseline` `S01` real bundle (`models/current/`).
+  - Uncached live Sarvam API conversation & Indus credit measurement (awaiting `SARVAM_API_KEY`).
 - **Real human data status (still pending)**:
   - Pilot human ISL recordings (`I`, `NEED`, `HELP`, `YES`, `NO` + `BACKGROUND` subtypes): **0 recorded yet** (require signer verification, private consent in `data/private/`, and physical webcam capture via `scripts/record_pilot.py`).
   - Rights-cleared reference clips in `assets/sign_cards/manifest.json`: **0 yet**.

@@ -22,19 +22,26 @@ from src.sarvam.errors import (
 )
 from src.sarvam.schemas import ConceptLookupResult, STTResult, TTSResult
 from src.sarvam.validators import load_clip_manifest, validate_tts_options
+from src.vision.live import VisionSessionManager, inspect_model_bundle_status
 
 
 class ConversationPipeline:
     """Coordinates session state, caching, validation, and SarvamService calls."""
 
-    def __init__(self, settings: Settings, sarvam: SarvamService | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        sarvam: SarvamService | None = None,
+        vision_manager: VisionSessionManager | None = None,
+    ) -> None:
         self.settings = settings
         self.sarvam = sarvam or SarvamService(settings)
         self.sessions = SessionManager(default_target_lang=settings.default_target_lang)
+        self.vision_manager = vision_manager or VisionSessionManager()
 
     def get_capabilities(self) -> dict[str, Any]:
         """Report honest model/camera/clip/language/mode availability."""
-        model_available = self.settings.model_dir.exists() and any(self.settings.model_dir.iterdir()) if self.settings.model_dir.exists() else False
+        bundle_info = inspect_model_bundle_status(self.settings.model_dir, allow_synthetic=False)
         manifest_version, clips = load_clip_manifest(self.settings.manifest_path)
 
         labels_meta: dict[str, Any] = {"pilot_signs": [], "candidate_additions": []}
@@ -48,14 +55,18 @@ class ConversationPipeline:
         return {
             "active_mode": self.settings.active_mode,
             "has_api_key": self.settings.has_api_key,
-            "camera_recognition_available": model_available,
-            "camera_status_reason": (
-                None
-                if model_available
-                else "Trained recognition model bundle not installed (Phase 3–5 pending). Manual sign selection is active."
-            ),
-            "recognizable_labels": [],  # Never list manual-only labels as recognized!
+            "camera_recognition_available": bool(bundle_info["available"]),
+            "camera_status_reason": bundle_info["reason"],
+            "recognizable_labels": list(bundle_info["recognizable_labels"]),  # Never list manual-only labels!
             "manual_labels": manual_vocab,
+            "model_bundle": {
+                "bundle_version": bundle_info["bundle_version"],
+                "feature_version": bundle_info["feature_version"],
+                "model_type": bundle_info["model_type"],
+                "thresholds": bundle_info["thresholds"],
+            }
+            if bundle_info["available"]
+            else None,
             "verified_clips_count": len(clips),
             "verified_clip_ids": sorted(clips.keys()),
             "manifest_version": manifest_version,
@@ -342,6 +353,34 @@ class ConversationPipeline:
         """Look up rights-cleared local clips for a caption without inventing signs."""
         return self.sarvam.map_concepts_to_clips(caption, vocabulary_version=vocabulary_version)
 
+    def record_camera_event(
+        self,
+        *,
+        session_id: str,
+        event_id: str,
+        label: str,
+    ) -> dict[str, Any]:
+        """Append a deduplicated camera token into the unified session buffer."""
+        state = self.sessions.get_or_create(session_id)
+        with state.lock:
+            appended = state.buffer.append(label, event_id=event_id, source="camera")
+            if appended:
+                state.invalidate_drafts()
+            return {
+                "session_id": state.session_id,
+                "appended": appended,
+                "event_id": event_id,
+                "label": label,
+                "revision": state.buffer.revision,
+                "glosses": state.buffer.gloss_list(),
+            }
+
     def close_session(self, session_id: str) -> dict[str, Any]:
-        """Release resources, clear drafts, caches, and temp files for a session."""
-        return self.sessions.delete(session_id)
+        """Release resources (including any active local camera), clear drafts, caches, and temp files."""
+        vision_res = self.vision_manager.stop_session(session_id)
+        result = self.sessions.delete(session_id)
+        result["camera_stopped"] = bool(vision_res.get("stopped", False))
+        result["devices_released"] = bool(
+            result.get("devices_released", True) and vision_res.get("devices_released", True)
+        )
+        return result

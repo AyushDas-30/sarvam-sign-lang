@@ -5,6 +5,7 @@ import type {
   DraftResponse,
   TokenItem,
   VisionStatusMessage,
+  VisionTopCandidate,
 } from "../types/api";
 import {
   IconCameraOff,
@@ -32,6 +33,12 @@ interface StudentPanelProps {
   activeMode: ActiveMode | "unreachable";
   visionStatus: VisionStatusMessage | null;
   wsConnectionState: "connecting" | "connected" | "closed" | "unavailable";
+  cameraActive: boolean;
+  cameraPreviewUrl: string | null;
+  visionState: "Idle" | "Candidate" | "Accepted" | "Review";
+  visionTopCandidates: VisionTopCandidate[];
+  visionReviewSuggested: boolean;
+  visionNotice: string | null;
   tokens: TokenItem[];
   revision: number;
   targetLang: string;
@@ -65,6 +72,8 @@ interface StudentPanelProps {
   onReplay: () => void;
   onOpenFullText: () => void;
   onRetryVision: () => void;
+  onStartCamera: () => void;
+  onStopCamera: () => void;
 }
 
 export const StudentPanel: React.FC<StudentPanelProps> = ({
@@ -72,6 +81,12 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
   activeMode,
   visionStatus,
   wsConnectionState,
+  cameraActive,
+  cameraPreviewUrl,
+  visionState,
+  visionTopCandidates,
+  visionReviewSuggested,
+  visionNotice,
   tokens,
   revision,
   targetLang,
@@ -105,6 +120,8 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
   onReplay,
   onOpenFullText,
   onRetryVision,
+  onStartCamera,
+  onStopCamera,
 }) => {
   const [customToken, setCustomToken] = useState("");
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
@@ -226,29 +243,105 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
         <span className="panel-role">Deaf Student → Speech</span>
       </div>
 
-      {/* Camera Status & Framing Hint (honest fallback to manual selection) */}
+      {/* Camera Status, Live Preview & Framing Hint (honest fallback to manual selection) */}
       <div className={`banner ${cameraAvailable ? "banner-success" : "banner-info"}`} role="status">
         {cameraAvailable ? <IconCheck /> : <IconCameraOff />}
         <div className="banner-body">
           <strong>
             {cameraAvailable
-              ? "Local camera recognition ready"
+              ? cameraActive
+                ? `Local camera active — State: ${visionState}`
+                : "Local camera recognition ready"
               : "Camera recognition unavailable — Manual selection active"}
           </strong>
-          <span>{cameraReason}</span>
+          <span>
+            {cameraReason}
+            {cameraAvailable && !cameraActive && capabilities?.recognizable_labels?.length
+              ? ` Recognizable: ${capabilities.recognizable_labels.join(", ")}.`
+              : ""}
+          </span>
+          {visionNotice && visionNotice !== cameraReason && (
+            <span className="vision-notice-inline" role="status">
+              {visionNotice}
+            </span>
+          )}
+          <div className="btn-row" style={{ marginTop: "0.35rem" }}>
+            {cameraAvailable && !cameraActive && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={wsConnectionState !== "connected"}
+                onClick={onStartCamera}
+              >
+                Start Local Camera
+              </button>
+            )}
+            {cameraActive && (
+              <button type="button" className="btn btn-sm btn-danger" onClick={onStopCamera}>
+                Stop Camera
+              </button>
+            )}
+            {wsConnectionState !== "connected" && (
+              <button type="button" className="btn btn-sm" onClick={onRetryVision}>
+                Reconnect camera status
+              </button>
+            )}
+          </div>
           <span className="muted-note">
             Vision link: <strong>{wsConnectionState}</strong> · Framing: keep both hands and shoulders centered (frames stay on this device).
-            {!cameraAvailable && wsConnectionState !== "connected" && (
-              <>
-                {" "}
-                <button type="button" className="btn btn-sm" onClick={onRetryVision}>
-                  Reconnect camera status
-                </button>
-              </>
-            )}
           </span>
         </div>
       </div>
+
+      {cameraActive && (
+        <div className="camera-preview-card" aria-label="Local camera preview">
+          <div className="camera-preview-frame">
+            {cameraPreviewUrl ? (
+              <img
+                src={cameraPreviewUrl}
+                alt="Local webcam preview showing framing area"
+                className="camera-preview-img"
+              />
+            ) : (
+              <div className="camera-preview-placeholder">Starting local preview…</div>
+            )}
+            <div className="camera-framing-guide" aria-hidden="true" />
+          </div>
+          <div className="camera-live-meta">
+            <div className="section-label">
+              <span>Live Status: {visionState}</span>
+              <span className="muted-note">On-device only</span>
+            </div>
+            {visionTopCandidates.length > 0 ? (
+              <ul className="candidate-list" aria-label="Top sign candidates">
+                {visionTopCandidates.map((cand) => (
+                  <li key={cand.label} className="candidate-row">
+                    <span className="candidate-label">{cand.label}</span>
+                    <div className="candidate-bar-track" aria-hidden="true">
+                      <div
+                        className="candidate-bar-fill"
+                        style={{ width: `${Math.max(2, Math.round(cand.score * 100))}%` }}
+                      />
+                    </div>
+                    <span className="candidate-score">{Math.round(cand.score * 100)}%</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted-note">Hold one deliberate sign steady to add a token; release briefly before repeating.</p>
+            )}
+            {visionReviewSuggested && (
+              <div className="banner banner-warning" role="status">
+                <IconInfo />
+                <div className="banner-body">
+                  <strong>Ready to review?</strong>
+                  <span>Pause detected. Review your tokens and press Request Draft — speech is never sent automatically.</span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Output language, voice, pace, formal options */}
       <div className="controls-grid">

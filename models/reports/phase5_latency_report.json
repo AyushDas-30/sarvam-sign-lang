@@ -1,0 +1,22 @@
+{
+  "report_type": "phase5_local_stage_latency_benchmark",
+  "disclaimer": "Measures local feature extraction + Random Forest (200 trees) + GestureDecisionEngine using synthetic landmarks (excludes MediaPipe frame capture and live Sarvam cloud calls).",
+  "hardware": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.13.5",
+    "processor": "Intel64 Family 6 Model 170 Stepping 4, GenuineIntel"
+  },
+  "sample_size_warm": 60,
+  "cold_first_window_ms": 49.592,
+  "warm_window_ms": {
+    "median": 59.546,
+    "p95": 121.652,
+    "min": 32.937,
+    "max": 746.801
+  },
+  "theoretical_max_inference_hz": 16.79,
+  "notes": [
+    "End-to-end turn latency also includes live camera capture FPS, MediaPipe Tasks inference, ~250 ms stability gate, and Sarvam cloud draft/translate/TTS time.",
+    "Measure full real end-to-end turn once live SARVAM_API_KEY and human camera capture are active."
+  ]
+}

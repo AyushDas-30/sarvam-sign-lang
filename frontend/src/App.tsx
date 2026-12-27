@@ -32,7 +32,9 @@ import type {
   DraftResponse,
   OfflineExample,
   STTResponse,
+  VisionStats,
   VisionStatusMessage,
+  VisionTopCandidate,
 } from "./types/api";
 
 function makeSessionId(): string {
@@ -72,6 +74,17 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     "connecting" | "connected" | "closed" | "unavailable"
   >("connecting");
   const [wsRetryTick, setWsRetryTick] = useState(0);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraPreviewUrl, setCameraPreviewUrl] = useState<string | null>(null);
+  const [visionState, setVisionState] = useState<"Idle" | "Candidate" | "Accepted" | "Review">("Idle");
+  const [visionTopCandidates, setVisionTopCandidates] = useState<VisionTopCandidate[]>([]);
+  const [visionReviewSuggested, setVisionReviewSuggested] = useState(false);
+  const [visionNotice, setVisionNotice] = useState<string | null>(null);
+  const [visionStats, setVisionStats] = useState<VisionStats | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const sessionIdRef = useRef("");
+  sessionIdRef.current = sessionId;
+  const cameraTokenHandlerRef = useRef<(label: string, eventId: string) => void>(() => undefined);
 
   // Unified student token buffer & revision state
   const [buffer, setBuffer] = useState(() => createInitialBuffer("od-IN"));
@@ -219,6 +232,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     setWsConnectionState("connecting");
     try {
       ws = new WebSocket(buildWsUrl(client.baseUrl, "/vision"));
+      wsRef.current = ws;
       ws.onopen = () => {
         if (!cancelled) setWsConnectionState("connected");
       };
@@ -226,22 +240,95 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         if (cancelled) return;
         try {
           const parsed = JSON.parse(String(event.data)) as VisionStatusMessage;
+          if (parsed.stats) {
+            setVisionStats(parsed.stats);
+          }
+          if (parsed.top_candidates) {
+            setVisionTopCandidates(parsed.top_candidates);
+          }
+          if (parsed.state) {
+            setVisionState(parsed.state);
+          }
+
+          if (parsed.event === "preview") {
+            if (parsed.image_base64) {
+              setCameraPreviewUrl(`data:${parsed.mime_type || "image/jpeg"};base64,${parsed.image_base64}`);
+            }
+            return;
+          }
+
           setVisionStatus(parsed);
+
+          if (parsed.event === "status") {
+            if (typeof parsed.camera_active === "boolean") {
+              setCameraActive(parsed.camera_active);
+            }
+            if (parsed.camera_active) {
+              setVisionNotice("Camera active — perform deliberate signs with brief release between repeats.");
+            }
+          } else if (parsed.event === "candidate") {
+            setVisionReviewSuggested(false);
+            if (parsed.label) {
+              setVisionNotice(`Holding candidate: ${parsed.label}`);
+            }
+          } else if (parsed.event === "accepted") {
+            setVisionReviewSuggested(false);
+            if (parsed.label && parsed.event_id) {
+              cameraTokenHandlerRef.current(parsed.label, parsed.event_id);
+              setVisionNotice(`Added camera token: ${parsed.label}. Release before repeating.`);
+            }
+          } else if (parsed.event === "released") {
+            setVisionNotice("Ready for next sign.");
+          } else if (parsed.event === "unknown") {
+            setVisionNotice(
+              parsed.reason
+                ? `Motion ignored (${parsed.reason}).`
+                : "Uncertain motion rejected — use manual chips anytime.",
+            );
+          } else if (parsed.event === "suggest_review") {
+            setVisionReviewSuggested(true);
+            setVisionNotice("Pause detected — review tokens and press Request Draft (never auto-speaks).");
+          } else if (parsed.event === "camera_lost" || parsed.event === "error") {
+            setCameraActive(false);
+            setCameraPreviewUrl(null);
+            setVisionState("Idle");
+            setVisionNotice(
+              parsed.reason || "Camera lost — continuing safely with manual selection.",
+            );
+          } else if (parsed.event === "stopped") {
+            setCameraActive(false);
+            setCameraPreviewUrl(null);
+            setVisionState("Idle");
+            setVisionTopCandidates([]);
+            setVisionReviewSuggested(false);
+            setVisionNotice("Camera stopped and released.");
+          }
         } catch {
-          // Ignore malformed WS status frames
+          // Ignore malformed WS frames
         }
       };
       ws.onerror = () => {
-        if (!cancelled) setWsConnectionState("unavailable");
+        if (!cancelled) {
+          setCameraActive(false);
+          setCameraPreviewUrl(null);
+          setWsConnectionState("unavailable");
+        }
       };
       ws.onclose = () => {
-        if (!cancelled) setWsConnectionState("closed");
+        if (!cancelled) {
+          setCameraActive(false);
+          setCameraPreviewUrl(null);
+          setWsConnectionState("closed");
+        }
       };
     } catch {
       setWsConnectionState("unavailable");
     }
     return () => {
       cancelled = true;
+      if (wsRef.current === ws) {
+        wsRef.current = null;
+      }
       if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
         try {
           ws.send(JSON.stringify({ action: "stop" }));
@@ -308,6 +395,62 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     },
     [applyBufferUpdate],
   );
+
+  // Camera tokens flow into the EXACT SAME buffer with event_id deduplication.
+  const handleCameraAccepted = useCallback(
+    (label: string, eventId: string) => {
+      const next = appendToken(bufferRef.current, label, {
+        eventId,
+        source: "camera",
+      });
+      if (next === bufferRef.current) return; // Duplicate event_id ignored!
+      bufferRef.current = next;
+      bufferRevisionRef.current = next.revision;
+      setBuffer(next);
+      draftSeqRef.current += 1;
+      if (draftAbortRef.current) {
+        draftAbortRef.current.abort();
+        draftAbortRef.current = null;
+      }
+      setDraftLoading(false);
+      setDraftStale((prev) => (draft ? true : prev));
+      revokeAudioUrl();
+    },
+    [draft, revokeAudioUrl],
+  );
+  cameraTokenHandlerRef.current = handleCameraAccepted;
+
+  const handleStartCamera = useCallback(() => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setVisionNotice("Vision WebSocket is not connected. Reconnect or use manual selection.");
+      return;
+    }
+    setVisionNotice("Starting local camera…");
+    ws.send(
+      JSON.stringify({
+        action: "start",
+        session_id: sessionIdRef.current,
+        camera_index: 0,
+        camera_backend: "auto",
+        mirrored_preview: true,
+        send_preview: true,
+      }),
+    );
+  }, []);
+
+  const handleStopCamera = useCallback(() => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ action: "stop" }));
+    }
+    setCameraActive(false);
+    setCameraPreviewUrl(null);
+    setVisionState("Idle");
+    setVisionTopCandidates([]);
+    setVisionReviewSuggested(false);
+    setVisionNotice("Camera stopped. Manual selection remains active.");
+  }, []);
 
   const handleUndo = useCallback(() => {
     const next = undoLastToken(bufferRef.current);
@@ -910,6 +1053,12 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
             activeMode={activeMode}
             visionStatus={visionStatus}
             wsConnectionState={wsConnectionState}
+            cameraActive={cameraActive}
+            cameraPreviewUrl={cameraPreviewUrl}
+            visionState={visionState}
+            visionTopCandidates={visionTopCandidates}
+            visionReviewSuggested={visionReviewSuggested}
+            visionNotice={visionNotice}
             tokens={buffer.tokens}
             revision={buffer.revision}
             targetLang={buffer.targetLang}
@@ -943,6 +1092,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
             onReplay={handleReplay}
             onOpenFullText={() => setFullTextOpen(true)}
             onRetryVision={() => setWsRetryTick((t) => t + 1)}
+            onStartCamera={handleStartCamera}
+            onStopCamera={handleStopCamera}
           />
 
           <StaffPanel
@@ -975,6 +1126,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
           activeMode={activeMode}
           capabilities={capabilities}
           wsConnectionState={wsConnectionState}
+          visionStats={visionStats}
           diagnostics={diagnostics}
           onCloseSession={() => void handleCloseSession()}
           onNewSession={handleNewSession}
