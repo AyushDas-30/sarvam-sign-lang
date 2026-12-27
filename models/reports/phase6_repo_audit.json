@@ -1,6 +1,6 @@
 {
   "report_type": "phase6_repo_security_and_link_audit",
-  "tracked_file_count": 92,
+  "tracked_file_count": 100,
   "forbidden_tracked_files": [],
   "secret_pattern_hits": [],
   "metadata_email_hits": [],

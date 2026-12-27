@@ -48,6 +48,7 @@ class LiveVisionConfig:
     min_stable_ms: float = 250.0
     neutral_release_ms: float = 300.0
     idle_review_timeout_s: float = 2.0
+    min_confidence: Optional[float] = None
 
 
 @dataclass
@@ -207,6 +208,7 @@ def decision_event_to_payload(
     top_candidates: list[dict[str, Any]],
     stats: LiveVisionStats,
     valid_frame_ratio: float | None = None,
+    validity: dict[str, bool] | None = None,
 ) -> dict[str, Any]:
     """Serialize a `DecisionEvent` into the `WS /vision` JSON message contract."""
     payload: dict[str, Any] = {
@@ -228,6 +230,8 @@ def decision_event_to_payload(
         payload["reason"] = event.reason
     if valid_frame_ratio is not None:
         payload["valid_frame_ratio"] = round(valid_frame_ratio, 3)
+    if validity is not None:
+        payload["validity"] = validity
     return payload
 
 
@@ -257,8 +261,12 @@ class LiveVisionRunner:
         self._on_event = on_event
         self._clock = clock or time.perf_counter
 
+        effective_min_conf = bundle.min_confidence
+        if self.config.min_confidence is not None:
+            effective_min_conf = max(0.25, min(0.95, float(self.config.min_confidence)))
+
         self.engine = GestureDecisionEngine(
-            min_confidence=bundle.min_confidence,
+            min_confidence=effective_min_conf,
             min_margin=bundle.min_margin,
             background_label=bundle.background_label,
             min_stable_ms=self.config.min_stable_ms,
@@ -301,6 +309,12 @@ class LiveVisionRunner:
 
         window_frames = list(self._landmark_window)
         extraction = extract_window_features(window_frames)
+        last_mask = extraction.validity_mask[-1] if extraction.validity_mask.shape[0] > 0 else [0.0, 0.0, 0.0]
+        validity = {
+            "left_hand": bool(float(last_mask[0]) > 0.5),
+            "right_hand": bool(float(last_mask[1]) > 0.5),
+            "torso": bool(float(last_mask[2]) > 0.5),
+        }
 
         if not extraction.accepted:
             ev = self.engine.update(landmarks.timestamp_s, {})
@@ -313,6 +327,7 @@ class LiveVisionRunner:
                 top_candidates=[],
                 stats=self.stats,
                 valid_frame_ratio=extraction.valid_frame_ratio,
+                validity=validity,
             )
             payload["reason"] = extraction.rejection_reason or "insufficient_valid_evidence"
             return payload, ev
@@ -339,6 +354,7 @@ class LiveVisionRunner:
             top_candidates=top_candidates,
             stats=self.stats,
             valid_frame_ratio=extraction.valid_frame_ratio,
+            validity=validity,
         )
         return payload, ev
 

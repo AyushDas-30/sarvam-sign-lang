@@ -81,6 +81,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   const [visionReviewSuggested, setVisionReviewSuggested] = useState(false);
   const [visionNotice, setVisionNotice] = useState<string | null>(null);
   const [visionStats, setVisionStats] = useState<VisionStats | null>(null);
+  const [minConfidence, setMinConfidence] = useState<number>(0.45);
   const wsRef = useRef<WebSocket | null>(null);
   const sessionIdRef = useRef("");
   sessionIdRef.current = sessionId;
@@ -192,6 +193,9 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       });
 
       const defaultLang = caps.default_target_lang || "od-IN";
+      if (caps.model_bundle?.thresholds?.min_confidence) {
+        setMinConfidence(caps.model_bundle.thresholds.min_confidence);
+      }
       setBuffer((prev) => (prev.tokens.length === 0 && prev.revision === 0 ? { ...prev, targetLang: defaultLang } : prev));
       const allowedVoices = caps.languages[defaultLang]?.voices ?? ["shubh"];
       setVoice((prev) => (allowedVoices.includes(prev) ? prev : allowedVoices[0]));
@@ -441,9 +445,10 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         camera_backend: "auto",
         mirrored_preview: true,
         send_preview: true,
+        min_confidence: minConfidence,
       }),
     );
-  }, []);
+  }, [minConfidence]);
 
   const handleStopCamera = useCallback(() => {
     const ws = wsRef.current;
@@ -1112,6 +1117,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
             visionTopCandidates={visionTopCandidates}
             visionReviewSuggested={visionReviewSuggested}
             visionNotice={visionNotice}
+            minConfidence={minConfidence}
+            onMinConfidenceChange={setMinConfidence}
             tokens={buffer.tokens}
             revision={buffer.revision}
             targetLang={buffer.targetLang}
@@ -1171,6 +1178,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         <OfflineExamplesPanel
           examples={offlineExamples}
           unreachable={activeMode === "unreachable"}
+          defaultOpen={activeMode === "offline_demo" || activeMode === "unreachable"}
           onLoadExample={handleLoadOfflineExample}
         />
 

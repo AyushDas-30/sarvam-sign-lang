@@ -186,6 +186,11 @@ export interface VisionStatusMessage {
   margin?: number;
   top_candidates?: VisionTopCandidate[];
   valid_frame_ratio?: number;
+  validity?: {
+    left_hand: boolean;
+    right_hand: boolean;
+    torso: boolean;
+  };
   mime_type?: string;
   image_base64?: string;
   camera_active?: boolean;

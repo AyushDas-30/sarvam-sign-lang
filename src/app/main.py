@@ -381,11 +381,19 @@ def create_app(
                     generation = camera_generation
 
                     active_session_id = req_sid
+                    raw_min_conf = msg.get("min_confidence")
+                    min_conf_val = None
+                    if raw_min_conf is not None:
+                        try:
+                            min_conf_val = max(0.25, min(0.95, float(raw_min_conf)))
+                        except (TypeError, ValueError):
+                            min_conf_val = None
                     vcfg = LiveVisionConfig(
                         camera_index=int(msg.get("camera_index", 0)),
                         camera_backend=str(msg.get("camera_backend", "auto")),
                         mirrored_preview=bool(msg.get("mirrored_preview", True)),
                         send_preview=bool(msg.get("send_preview", True)),
+                        min_confidence=min_conf_val,
                     )
                     factory = vision_runner_factory or LiveVisionRunner
                     runner = factory(

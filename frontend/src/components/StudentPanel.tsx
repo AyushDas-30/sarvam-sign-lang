@@ -39,6 +39,8 @@ interface StudentPanelProps {
   visionTopCandidates: VisionTopCandidate[];
   visionReviewSuggested: boolean;
   visionNotice: string | null;
+  minConfidence: number;
+  onMinConfidenceChange: (value: number) => void;
   tokens: TokenItem[];
   revision: number;
   targetLang: string;
@@ -87,6 +89,8 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
   visionTopCandidates,
   visionReviewSuggested,
   visionNotice,
+  minConfidence,
+  onMinConfidenceChange,
   tokens,
   revision,
   targetLang,
@@ -267,16 +271,34 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
               {visionNotice}
             </span>
           )}
-          <div className="btn-row" style={{ marginTop: "0.35rem" }}>
+          <div className="btn-row" style={{ marginTop: "0.35rem", alignItems: "center" }}>
             {cameraAvailable && !cameraActive && (
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                disabled={wsConnectionState !== "connected"}
-                onClick={onStartCamera}
-              >
-                Start Local Camera
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={wsConnectionState !== "connected"}
+                  onClick={onStartCamera}
+                >
+                  Start Local Camera
+                </button>
+                <label
+                  htmlFor="vision-confidence-slider"
+                  className="muted-note"
+                  style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem" }}
+                >
+                  <span>Min conf: <strong>{Math.round(minConfidence * 100)}%</strong></span>
+                  <input
+                    id="vision-confidence-slider"
+                    type="range"
+                    min={0.35}
+                    max={0.9}
+                    step={0.05}
+                    value={minConfidence}
+                    onChange={(e) => onMinConfidenceChange(Number(e.target.value))}
+                  />
+                </label>
+              </>
             )}
             {cameraActive && (
               <button type="button" className="btn btn-sm btn-danger" onClick={onStopCamera}>
@@ -314,21 +336,50 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
               <span>Live Status: {visionState}</span>
               <span className="muted-note">On-device only</span>
             </div>
+            <div className="btn-row" aria-label="Tracking validity indicators">
+              <span className={`pill ${visionStatus?.validity?.left_hand ? "pill-live" : "pill-offline"}`}>
+                L Hand: {visionStatus?.validity?.left_hand ? "OK" : "--"}
+              </span>
+              <span className={`pill ${visionStatus?.validity?.right_hand ? "pill-live" : "pill-offline"}`}>
+                R Hand: {visionStatus?.validity?.right_hand ? "OK" : "--"}
+              </span>
+              <span className={`pill ${visionStatus?.validity?.torso ? "pill-live" : "pill-offline"}`}>
+                Torso: {visionStatus?.validity?.torso ? "OK" : "--"}
+              </span>
+            </div>
             {visionTopCandidates.length > 0 ? (
-              <ul className="candidate-list" aria-label="Top sign candidates">
-                {visionTopCandidates.map((cand) => (
-                  <li key={cand.label} className="candidate-row">
-                    <span className="candidate-label">{cand.label}</span>
-                    <div className="candidate-bar-track" aria-hidden="true">
-                      <div
-                        className="candidate-bar-fill"
-                        style={{ width: `${Math.max(2, Math.round(cand.score * 100))}%` }}
-                      />
+              <>
+                <ul className="candidate-list" aria-label="Top sign candidates">
+                  {visionTopCandidates.map((cand) => (
+                    <li key={cand.label} className="candidate-row">
+                      <span className="candidate-label">{cand.label}</span>
+                      <div className="candidate-bar-track" aria-hidden="true">
+                        <div
+                          className="candidate-bar-fill"
+                          style={{ width: `${Math.max(2, Math.round(cand.score * 100))}%` }}
+                        />
+                      </div>
+                      <span className="candidate-score">{Math.round(cand.score * 100)}%</span>
+                    </li>
+                  ))}
+                </ul>
+                {(() => {
+                  const bgLabel = capabilities?.model_bundle?.thresholds?.background_label ?? "BACKGROUND";
+                  const topPos = visionTopCandidates.find((c) => c.label !== bgLabel);
+                  return (
+                    <div className="btn-row">
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={!topPos}
+                        onClick={() => topPos && onAddGloss(topPos.label)}
+                      >
+                        {topPos ? `Add Top Sign (${topPos.label})` : "Add Top Sign"}
+                      </button>
                     </div>
-                    <span className="candidate-score">{Math.round(cand.score * 100)}%</span>
-                  </li>
-                ))}
-              </ul>
+                  );
+                })()}
+              </>
             ) : (
               <p className="muted-note">Hold one deliberate sign steady to add a token; release briefly before repeating.</p>
             )}
