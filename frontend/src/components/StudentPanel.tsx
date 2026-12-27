@@ -31,6 +31,12 @@ interface StudentPanelProps {
   capabilities: CapabilitiesResponse | null;
   activeMode: ActiveMode | "unreachable";
   visionStatus: VisionStatusMessage | null;
+  visionRunning: boolean;
+  visionPreviewUrl: string | null;
+  visionError: string | null;
+  visionSuggestReview: boolean;
+  visionAcceptedFlash: string | null;
+  visionMinConfidence: number;
   wsConnectionState: "connecting" | "connected" | "closed" | "unavailable";
   tokens: TokenItem[];
   revision: number;
@@ -65,12 +71,21 @@ interface StudentPanelProps {
   onReplay: () => void;
   onOpenFullText: () => void;
   onRetryVision: () => void;
+  onStartVision: () => void;
+  onStopVision: () => void;
+  onVisionMinConfidenceChange: (value: number) => void;
 }
 
 export const StudentPanel: React.FC<StudentPanelProps> = ({
   capabilities,
   activeMode,
   visionStatus,
+  visionRunning,
+  visionPreviewUrl,
+  visionError,
+  visionSuggestReview,
+  visionAcceptedFlash,
+  visionMinConfidence,
   wsConnectionState,
   tokens,
   revision,
@@ -105,6 +120,9 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
   onReplay,
   onOpenFullText,
   onRetryVision,
+  onStartVision,
+  onStopVision,
+  onVisionMinConfidenceChange,
 }) => {
   const [customToken, setCustomToken] = useState("");
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
@@ -226,19 +244,56 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
         <span className="panel-role">Deaf Student → Speech</span>
       </div>
 
-      {/* Camera Status & Framing Hint (honest fallback to manual selection) */}
+      {/* Compact 1-2-3 Step Progress Indicator */}
+      <ol className="step-strip" aria-label="Message flow steps">
+        <li className={`step-item ${tokens.length > 0 ? "step-done" : "step-active"}`}>
+          <span className="step-num">1</span> Sign / Select
+        </li>
+        <li
+          className={`step-item ${
+            draft && !draftStale ? "step-done" : tokens.length > 0 ? "step-active" : ""
+          }`}
+        >
+          <span className="step-num">2</span> Review Draft
+        </li>
+        <li
+          className={`step-item ${
+            playbackState === "playing" || playbackState === "ready"
+              ? "step-done"
+              : draft && !draftStale
+                ? "step-active"
+                : ""
+          }`}
+        >
+          <span className="step-num">3</span> Confirm &amp; Speak
+        </li>
+      </ol>
+
+      {/* Camera Status, Live Recognition Controls & Framing Hint */}
       <div className={`banner ${cameraAvailable ? "banner-success" : "banner-info"}`} role="status">
         {cameraAvailable ? <IconCheck /> : <IconCameraOff />}
-        <div className="banner-body">
+        <div className="banner-body" style={{ width: "100%" }}>
           <strong>
             {cameraAvailable
-              ? "Local camera recognition ready"
+              ? `Local camera recognition ready (${capabilities?.recognizable_labels.length ?? 0} trained signs)`
               : "Camera recognition unavailable — Manual selection active"}
           </strong>
-          <span>{cameraReason}</span>
+          {!cameraAvailable && <span>{cameraReason}</span>}
+          {cameraAvailable && (
+            <span>
+              Trained signs:{" "}
+              <strong>{capabilities?.recognizable_labels.join(", ")}</strong>
+              {capabilities?.model_bundle?.bundle_version
+                ? ` · bundle ${capabilities.model_bundle.bundle_version}`
+                : ""}
+              {capabilities?.model_bundle && !capabilities.model_bundle.unseen_signer_eval_available
+                ? " (single-signer pilot)"
+                : ""}
+            </span>
+          )}
           <span className="muted-note">
             Vision link: <strong>{wsConnectionState}</strong> · Framing: keep both hands and shoulders centered (frames stay on this device).
-            {!cameraAvailable && wsConnectionState !== "connected" && (
+            {wsConnectionState !== "connected" && (
               <>
                 {" "}
                 <button type="button" className="btn btn-sm" onClick={onRetryVision}>
@@ -247,10 +302,157 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
               </>
             )}
           </span>
+
+          {cameraAvailable && (
+            <div className="vision-controls">
+              <div className="btn-row">
+                {!visionRunning ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={wsConnectionState !== "connected"}
+                    onClick={onStartVision}
+                  >
+                    Start Camera Recognition
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={onStopVision}
+                  >
+                    Stop Camera
+                  </button>
+                )}
+                <label htmlFor="vision-conf-slider" className="muted-note" style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
+                  Min confidence: <strong>{Math.round(visionMinConfidence * 100)}%</strong>
+                  <input
+                    id="vision-conf-slider"
+                    type="range"
+                    min={0.25}
+                    max={0.9}
+                    step={0.05}
+                    value={visionMinConfidence}
+                    onChange={(e) => onVisionMinConfidenceChange(Number(e.target.value))}
+                  />
+                </label>
+              </div>
+              {visionError && (
+                <div className="banner banner-error" role="alert" style={{ marginTop: "0.4rem" }}>
+                  <IconWarning />
+                  <div className="banner-body">
+                    <span>{visionError}</span>
+                    <span className="muted-note">Manual sign selection below remains active.</span>
+                  </div>
+                </div>
+              )}
+              {visionRunning && (
+                <div className="vision-live-grid">
+                  <div className="vision-preview-box">
+                    {visionPreviewUrl ? (
+                      <>
+                        <img
+                          src={visionPreviewUrl}
+                          alt="Local mirrored webcam preview (never uploaded)"
+                          className="vision-preview-img"
+                        />
+                        <div className="vision-framing-guide" aria-hidden="true">
+                          <span className="vision-framing-label">Shoulders &amp; hands</span>
+                        </div>
+                      </>
+                    ) : (
+                      <span className="muted-note">Opening webcam…</span>
+                    )}
+                    {visionAcceptedFlash && (
+                      <div className="vision-accepted-toast" role="status" aria-live="polite">
+                        Added: {visionAcceptedFlash} ✓
+                      </div>
+                    )}
+                  </div>
+                  <div className="vision-telemetry">
+                    <div className="vision-badges">
+                      <span
+                        className={`pill ${
+                          visionStatus?.state === "Candidate"
+                            ? "pill-mock vision-pulse"
+                            : visionStatus?.state === "Accepted"
+                              ? "pill-live"
+                              : "pill-privacy"
+                        }`}
+                      >
+                        State: {visionStatus?.state ?? "Idle"}
+                        {visionStatus?.state === "Candidate" ? " (holding…)" : ""}
+                      </span>
+                      <span className={`pill ${visionStatus?.validity?.left_hand ? "pill-live" : "pill-offline"}`}>
+                        L Hand: {visionStatus?.validity?.left_hand ? "OK" : "--"}
+                      </span>
+                      <span className={`pill ${visionStatus?.validity?.right_hand ? "pill-live" : "pill-offline"}`}>
+                        R Hand: {visionStatus?.validity?.right_hand ? "OK" : "--"}
+                      </span>
+                      <span className={`pill ${visionStatus?.validity?.torso ? "pill-live" : "pill-offline"}`}>
+                        Torso: {visionStatus?.validity?.torso ? "OK" : "--"}
+                      </span>
+                    </div>
+
+                    <div className="vision-top3" aria-label="Live top-3 predictions">
+                      {(visionStatus?.top3 ?? []).length === 0 ? (
+                        <span className="muted-note">Show your signing hand(s) and shoulders to start predicting…</span>
+                      ) : (
+                        (visionStatus?.top3 ?? []).map((item) => {
+                          const pct = Math.round(item.score * 100);
+                          return (
+                            <div key={item.label} className="vision-bar-row">
+                              <span className="vision-bar-label">{item.label}</span>
+                              <div className="vision-bar-track" aria-hidden="true">
+                                <div className="vision-bar-fill" style={{ width: `${pct}%` }} />
+                              </div>
+                              <span className="vision-bar-pct">{pct}%</span>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    <div className="btn-row">
+                      {(() => {
+                        const topPos = (visionStatus?.top3 ?? []).find((p) => p.label !== "BACKGROUND");
+                        return (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={!topPos}
+                            onClick={() => topPos && onAddGloss(topPos.label)}
+                          >
+                            {topPos ? `Add Top Sign (${topPos.label})` : "Add Top Sign"}
+                          </button>
+                        );
+                      })()}
+                      <span className="muted-note">
+                        {visionStatus?.fps ?? 0} FPS · ext {visionStatus?.latency_ms?.extract ?? 0}ms · inf{" "}
+                        {visionStatus?.latency_ms?.infer ?? 0}ms
+                      </span>
+                    </div>
+
+                    {visionSuggestReview && canDraft && (
+                      <div className="banner banner-warning" role="status">
+                        <IconInfo />
+                        <div className="banner-body">
+                          <span>Pause detected — review your tokens before speaking (never auto-speaks).</span>
+                          <button type="button" className="btn btn-sm btn-primary" onClick={onRequestDraft}>
+                            Review &amp; Draft
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Output language, voice, pace, formal options */}
+      {/* Output language, voice, pace (compact row) */}
       <div className="controls-grid">
         <div className="field">
           <label htmlFor="target-lang-select">Output Language</label>
@@ -300,79 +502,7 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
         </div>
       </div>
 
-      <label className="checkbox-row" htmlFor="formal-toggle">
-        <input
-          id="formal-toggle"
-          type="checkbox"
-          checked={formal}
-          onChange={(e) => onFormalChange(e.target.checked)}
-        />
-        <span>
-          Use formal translation mode (<code>sarvam-translate:v1</code>; ignored for English output)
-        </span>
-      </label>
-
-      {/* Manual Gloss Chips */}
-      <div>
-        <div className="section-label">
-          <span>Pilot Candidate Signs (manual entry)</span>
-          <span className="muted-note">Recognized: {capabilities?.recognizable_labels.length ?? 0}</span>
-        </div>
-        <div className="chip-group" role="group" aria-label="Pilot sign tokens">
-          {pilotChips.map((gloss) => (
-            <button
-              key={gloss}
-              type="button"
-              className="gloss-chip"
-              onClick={() => onAddGloss(gloss)}
-            >
-              + {gloss.replace(/_/g, " ")}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div>
-        <div className="section-label">
-          <span>Additional Manual Vocabulary (manual-only)</span>
-        </div>
-        <div className="chip-group" role="group" aria-label="Additional manual sign tokens">
-          {extraChips.map((gloss) => (
-            <button
-              key={gloss}
-              type="button"
-              className="gloss-chip gloss-chip-secondary"
-              onClick={() => onAddGloss(gloss)}
-            >
-              + {gloss.replace(/_/g, " ")}
-            </button>
-          ))}
-        </div>
-        <p className="muted-note" style={{ marginTop: "0.35rem" }}>
-          Manual chips are never counted as camera-recognized signs.
-        </p>
-      </div>
-
-      {/* Custom token (names, numbers, room numbers) */}
-      <form className="custom-token-form" onSubmit={handleCustomSubmit}>
-        <label htmlFor="custom-token-input" className="sr-only">
-          Add custom name, number, or word token
-        </label>
-        <input
-          id="custom-token-input"
-          type="text"
-          className="input"
-          placeholder="Add name or number (e.g. Aarav, 204, 2)"
-          value={customToken}
-          maxLength={40}
-          onChange={(e) => setCustomToken(e.target.value)}
-        />
-        <button type="submit" className="btn">
-          Add Token
-        </button>
-      </form>
-
-      {/* Unified Editable Token Buffer */}
+      {/* Unified Editable Token Buffer (kept right under camera & selectors) */}
       <div>
         <div className="section-label">
           <span>Selected Message Tokens ({tokens.length})</span>
@@ -381,7 +511,7 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
         <div className="token-tray" aria-live="polite">
           {tokens.length === 0 ? (
             <p className="muted-note">
-              No tokens yet. Click sign chips above or add a name/number to build a request.
+              No tokens yet. Sign on camera or click manual sign chips below to build a request.
             </p>
           ) : (
             <ol className="token-list" aria-label="Current token sequence">
@@ -482,20 +612,6 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
         </div>
       </div>
 
-      {/* Optional context */}
-      <div className="field">
-        <label htmlFor="context-note-input">Optional Context (e.g. "college admissions desk")</label>
-        <input
-          id="context-note-input"
-          type="text"
-          className="input"
-          maxLength={200}
-          placeholder="Optional short context to reduce ambiguity"
-          value={contextNote}
-          onChange={(e) => onContextNoteChange(e.target.value)}
-        />
-      </div>
-
       {/* Main Student Actions */}
       <div className="btn-row">
         <button
@@ -528,6 +644,93 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
           Clear
         </button>
       </div>
+
+      {/* Manual Gloss Chips */}
+      <div>
+        <div className="section-label">
+          <span>Pilot Candidate Signs (manual entry)</span>
+          <span className="muted-note">Recognized: {capabilities?.recognizable_labels.length ?? 0}</span>
+        </div>
+        <div className="chip-group" role="group" aria-label="Pilot sign tokens">
+          {pilotChips.map((gloss) => (
+            <button
+              key={gloss}
+              type="button"
+              className="gloss-chip"
+              onClick={() => onAddGloss(gloss)}
+            >
+              + {gloss.replace(/_/g, " ")}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <div className="section-label">
+          <span>Additional Manual Vocabulary (manual-only)</span>
+        </div>
+        <div className="chip-group" role="group" aria-label="Additional manual sign tokens">
+          {extraChips.map((gloss) => (
+            <button
+              key={gloss}
+              type="button"
+              className="gloss-chip gloss-chip-secondary"
+              onClick={() => onAddGloss(gloss)}
+            >
+              + {gloss.replace(/_/g, " ")}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Custom token (names, numbers, room numbers) */}
+      <form className="custom-token-form" onSubmit={handleCustomSubmit}>
+        <label htmlFor="custom-token-input" className="sr-only">
+          Add custom name, number, or word token
+        </label>
+        <input
+          id="custom-token-input"
+          type="text"
+          className="input"
+          placeholder="Add name or number (e.g. Aarav, 204, 2)"
+          value={customToken}
+          maxLength={40}
+          onChange={(e) => setCustomToken(e.target.value)}
+        />
+        <button type="submit" className="btn">
+          Add Token
+        </button>
+      </form>
+
+      {/* Collapsible optional context & formal mode */}
+      <details className="compact-details">
+        <summary className="compact-summary">More options (context &amp; formal translation)</summary>
+        <div className="compact-details-body">
+          <div className="field">
+            <label htmlFor="context-note-input">Optional Context (e.g. "college admissions desk")</label>
+            <input
+              id="context-note-input"
+              type="text"
+              className="input"
+              maxLength={200}
+              placeholder="Optional short context to reduce ambiguity"
+              value={contextNote}
+              onChange={(e) => onContextNoteChange(e.target.value)}
+            />
+          </div>
+          <label className="checkbox-row" htmlFor="formal-toggle">
+            <input
+              id="formal-toggle"
+              type="checkbox"
+              checked={formal}
+              onChange={(e) => onFormalChange(e.target.checked)}
+            />
+            <span>
+              Use formal translation mode (<code>sarvam-translate:v1</code>; ignored for English output)
+            </span>
+          </label>
+        </div>
+      </details>
 
       {/* Confirmation prompt before clearing a draft or multiple tokens */}
       {confirmClear && (

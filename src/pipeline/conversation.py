@@ -22,6 +22,9 @@ from src.sarvam.errors import (
 )
 from src.sarvam.schemas import ConceptLookupResult, STTResult, TTSResult
 from src.sarvam.validators import load_clip_manifest, validate_tts_options
+from src.ml.bundle import IncompatibleBundleError, ModelBundle, load_model_bundle
+
+DEFAULT_MEDIAPIPE_DIR = "models/mediapipe"
 
 
 class ConversationPipeline:
@@ -31,10 +34,68 @@ class ConversationPipeline:
         self.settings = settings
         self.sarvam = sarvam or SarvamService(settings)
         self.sessions = SessionManager(default_target_lang=settings.default_target_lang)
+        self._cached_bundle: ModelBundle | None = None
+        self._cached_bundle_mtime: float | None = None
+
+    def get_model_bundle(self) -> tuple[ModelBundle | None, str | None]:
+        """Load and validate the local model bundle honestly (refuses synthetic/incompatible bundles)."""
+        model_dir = self.settings.model_dir
+        meta_path = model_dir / "metadata.json"
+        if not model_dir.exists() or not meta_path.is_file():
+            self._cached_bundle = None
+            self._cached_bundle_mtime = None
+            return (
+                None,
+                "Trained recognition model bundle not installed (Phase 3–5 pending). Manual sign selection is active.",
+            )
+
+        mtime = meta_path.stat().st_mtime
+        if self._cached_bundle is not None and self._cached_bundle_mtime == mtime:
+            return self._cached_bundle, None
+
+        try:
+            bundle = load_model_bundle(model_dir, allow_synthetic=False)
+        except (IncompatibleBundleError, OSError, json.JSONDecodeError, ValueError) as exc:
+            self._cached_bundle = None
+            self._cached_bundle_mtime = None
+            return None, f"Model bundle unavailable ({exc}). Manual sign selection is active."
+
+        self._cached_bundle = bundle
+        self._cached_bundle_mtime = mtime
+        return bundle, None
 
     def get_capabilities(self) -> dict[str, Any]:
         """Report honest model/camera/clip/language/mode availability."""
-        model_available = self.settings.model_dir.exists() and any(self.settings.model_dir.iterdir()) if self.settings.model_dir.exists() else False
+        bundle, bundle_reason = self.get_model_bundle()
+        hand_task = self.settings.model_dir.parent / "mediapipe" / "hand_landmarker.task"
+        pose_task = self.settings.model_dir.parent / "mediapipe" / "pose_landmarker_lite.task"
+        tasks_ready = hand_task.is_file() and pose_task.is_file()
+
+        camera_available = bundle is not None and tasks_ready
+        camera_reason: str | None = None
+        recognizable_labels: list[str] = []
+        bundle_info: dict[str, Any] | None = None
+
+        if bundle is None:
+            camera_reason = bundle_reason
+        elif not tasks_ready:
+            camera_reason = (
+                "MediaPipe task model bundles missing in models/mediapipe/. "
+                "Run scripts/download_mediapipe_models.py. Manual sign selection is active."
+            )
+        else:
+            recognizable_labels = bundle.positive_labels
+            bundle_info = {
+                "bundle_version": bundle.metadata.get("bundle_version"),
+                "model_type": bundle.metadata.get("model_type"),
+                "feature_version": bundle.metadata.get("feature_version"),
+                "min_confidence": bundle.min_confidence,
+                "min_margin": bundle.min_margin,
+                "unseen_signer_eval_available": bool(
+                    bundle.metadata.get("evaluation_summary", {}).get("unseen_signer_eval_available", False)
+                ),
+            }
+
         manifest_version, clips = load_clip_manifest(self.settings.manifest_path)
 
         labels_meta: dict[str, Any] = {"pilot_signs": [], "candidate_additions": []}
@@ -48,13 +109,10 @@ class ConversationPipeline:
         return {
             "active_mode": self.settings.active_mode,
             "has_api_key": self.settings.has_api_key,
-            "camera_recognition_available": model_available,
-            "camera_status_reason": (
-                None
-                if model_available
-                else "Trained recognition model bundle not installed (Phase 3–5 pending). Manual sign selection is active."
-            ),
-            "recognizable_labels": [],  # Never list manual-only labels as recognized!
+            "camera_recognition_available": camera_available,
+            "camera_status_reason": camera_reason,
+            "recognizable_labels": recognizable_labels,  # Only labels from a validated non-synthetic bundle!
+            "model_bundle": bundle_info,
             "manual_labels": manual_vocab,
             "verified_clips_count": len(clips),
             "verified_clip_ids": sorted(clips.keys()),

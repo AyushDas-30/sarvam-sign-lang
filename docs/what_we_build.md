@@ -113,8 +113,29 @@ Measured results, phase status, and blockers. Dates in IST. Leave unmeasured val
       - `YES`: F1 **0.0000** (0/10 recall — confused 8× with `NO`, 1× `I`, 1× `BACKGROUND`; `NO` had 15 vs `YES` 7 clips in `sess01` at 7.5 FPS)
     - Rejection-gated test: `val` was empty (`sess02` had 0 `BACKGROUND`), so thresholds fell back to untuned defaults (`min_confidence=0.75`, `min_margin=0.15`), accepting only 6/42 positives (35 false rejections).
   - **Next steps / blockers**:
-    - Wire **Phase 5 (`WS /vision` live camera + `GestureDecisionEngine`)** into the React + Vite frontend so live top-3/confidence/release can be tested end-to-end.
+    - Phase 5 implemented below (`WS /vision` live camera + `GestureDecisionEngine`).
     - Add `BACKGROUND` + validation session (`sess03` or `S02` second signer) so threshold tuning isn't stuck on default `0.75` and unseen-signer eval becomes available.
     - Run live Sarvam verification (`SARVAM_API_KEY` + `scripts/smoke_conversation.py --live`).
     - Rights-cleared reference clips in `assets/sign_cards/manifest.json`: **0 yet**.
     - Fluent ISL signer review: **Pending**.
+
+## Phase 5 · Integration — Status (26 Dec 2026)
+
+- **Backend live vision stack**:
+  - Updated `src/pipeline/conversation.py` (`get_model_bundle`, `get_capabilities`): validates `models/current/` and `models/mediapipe/*.task` honestly, refuses synthetic/incompatible bundles, and exposes only real trained `positive_labels` in `recognizable_labels` plus bundle thresholds and `unseen_signer_eval_available`.
+  - Created `src/vision/service.py` (`LiveVisionService`, `VisionStartConfig`): single-owner OpenCV capture + unflipped MediaPipe extraction (`mirrored=False`) + sliding `1.2s` `(30, 142)` window + `ModelBundle` inference + `GestureDecisionEngine`, throttled mirrored JPEG thumbnail preview (`~7 FPS`, `320×240`) over loopback WS only, `camera_lost` read-failure recovery back to manual selection, and guaranteed release on stop/error/disconnect.
+  - Upgraded `WS /vision` and `DELETE /session` in `src/app/main.py`: strict origin validation, `start` / `stop` / `set_has_tokens` / `reset` actions, backpressure dropping transient predictions before critical events (`accepted`, `released`, `suggest_review`, `error`, `stopped`), and camera release on session teardown.
+- **Frontend integration (`frontend/src/`)**:
+  - Updated `types/api.ts`, `App.tsx`, `components/StudentPanel.tsx`, and `styles/app.css`: **Start/Stop Camera Recognition**, confidence slider (defaults to bundle threshold), mirrored local preview, state badge (`Idle`/`Candidate`/`Accepted`/`Review`), `L Hand` / `R Hand` / `Torso` indicators, live `top-3` bars, manual **Add Top Sign** button, `FPS`/latency readout, deduplicated `Cam` token ingestion into the unified revision-gated buffer, and review-only pause banner (`never auto-speaks`).
+- **Pre-Phase 5 checkpoint pushed**: commit `7073352` pushed to branch `origin/phase3-4-data-baseline` (`main` untouched remotely per user choice).
+- **Automated verification (26 Dec 2026 IST)**:
+  - `.\.venv\Scripts\python.exe -m pytest -q` → **56 passed, 1 warning in 5.81s** (includes new `tests/test_phase5_vision.py`).
+  - `npm --prefix frontend run typecheck` (`tsc --noEmit`) → **passed**.
+  - `npm --prefix frontend run test` (`vitest run`) → **14 passed (14)** across `audio_and_buffer.test.ts` (4) and `App.test.tsx` (10, including Phase 5 WS deduplication & no-auto-speech test).
+  - `npm --prefix frontend run build` (`tsc -b && vite build`) → **passed in 1.50s** (`dist/assets/index-BTJPCJFh.js 286.39 kB`, `index-Cxvqv0x7.css 13.73 kB`).
+- **Live end-to-end camera rehearsal (26 Dec 2026 IST)**:
+  - **Camera + local model verified by user** in browser (`http://127.0.0.1:5173` ↔ `127.0.0.1:8000` via `WS /vision`) running local `models/current/model.joblib` (`0.1.0-s01-pilot`, trained on `S01/sess01` accepted clips).
+  - User-observed informal live accuracy: **~80% average** across tested signs (qualitative self-test — formal held-out session-2 test remains `top-1 54.8% / top-3 95.2%` in `models/reports/phase4_baseline_report.json`, and `unseen_signer_eval_available` remains `false`). User plans to re-record/improve sign accuracy after integration.
+  - Exact live FPS / extract+infer ms breakdown and explicit hold/repeat/camera-loss drill timings: **Unmeasured** (log during Phase 6 reliability checks).
+  - Live uncached Sarvam API exchange (`SARVAM_API_KEY` + `MOCK_SARVAM=false`): **Pending** (check Indus credits and run `scripts/smoke_conversation.py --live` before Phase 7 release).
+- **Phase 5 status**: Code, automated tests, and local webcam-to-UI recognition **complete**; proceed to **Phase 6 · Reliability** (record exact FPS/latency, live Sarvam smoke test, failure drills, accessibility audit, and fresh-checkout check).

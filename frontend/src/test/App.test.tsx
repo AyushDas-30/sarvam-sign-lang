@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import App from "../App";
@@ -410,5 +410,138 @@ describe("SignSetu Phase 2 Interface", () => {
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: /Show Message/i })).not.toBeInTheDocument();
+  });
+
+  it("Phase 5: connects WS /vision, deduplicates camera accepted events, and never auto-speaks on review", async () => {
+    const user = userEvent.setup();
+    const sent: string[] = [];
+    let activeWs: FakeWs | null = null;
+
+    class FakeWs {
+      static OPEN = 1;
+      static CONNECTING = 0;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      constructor(_url: string) {
+        activeWs = this;
+        queueMicrotask(() => {
+          this.onopen?.();
+          this.onmessage?.({
+            data: JSON.stringify({
+              event: "status",
+              running: false,
+              camera_recognition_available: true,
+              recognizable_labels: ["HELP", "NEED"],
+            }),
+          });
+        });
+      }
+      send(payload: string) {
+        sent.push(payload);
+        const parsed = JSON.parse(payload) as { action?: string };
+        if (parsed.action === "start") {
+          this.onmessage?.({
+            data: JSON.stringify({
+              event: "status",
+              running: true,
+              camera_recognition_available: true,
+            }),
+          });
+        }
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+
+    const originalWs = globalThis.WebSocket;
+    Object.defineProperty(globalThis, "WebSocket", {
+      configurable: true,
+      value: FakeWs,
+    });
+
+    try {
+      const camCaps: CapabilitiesResponse = {
+        ...MOCK_CAPS,
+        camera_recognition_available: true,
+        camera_status_reason: null,
+        recognizable_labels: ["HELP", "NEED"],
+        model_bundle: {
+          bundle_version: "0.1.0-s01-pilot",
+          model_type: "random_forest_baseline",
+          feature_version: "1.0.0",
+          min_confidence: 0.75,
+          min_margin: 0.15,
+          unseen_signer_eval_available: false,
+        },
+      };
+      const client = makeFakeClient({
+        getCapabilities: vi.fn(async () => ({ data: camCaps, meta: { latencyMs: 3 } })),
+      });
+
+      render(<App apiClient={client} />);
+      expect(await screen.findByText(/Local camera recognition ready \(2 trained signs\)/i)).toBeInTheDocument();
+
+      const startBtn = await screen.findByRole("button", { name: /Start Camera Recognition/i });
+      await waitFor(() => expect(startBtn).toBeEnabled());
+      await user.click(startBtn);
+      expect(sent.some((s) => JSON.parse(s).action === "start")).toBe(true);
+
+      // Wrap scripted WS pushes in act() to avoid React warnings.
+      await act(async () => {
+        activeWs!.onmessage?.({
+          data: JSON.stringify({
+            event: "accepted",
+            state: "Accepted",
+            event_id: "cam-evt-42",
+            label: "HELP",
+            confidence: 0.91,
+            top3: [{ label: "HELP", score: 0.91 }, { label: "NEED", score: 0.05 }],
+            validity: { left_hand: true, right_hand: true, torso: true },
+          }),
+        });
+        activeWs!.onmessage?.({
+          data: JSON.stringify({
+            event: "accepted",
+            state: "Accepted",
+            event_id: "cam-evt-42",
+            label: "HELP",
+            confidence: 0.91,
+          }),
+        });
+      });
+
+      expect(await screen.findByText(/Selected Message Tokens \(1\)/i)).toBeInTheDocument();
+      expect(screen.getByText("Cam")).toBeInTheDocument();
+      expect(screen.getByText(/Added: HELP/i)).toBeInTheDocument();
+
+      // Live threshold slider stays enabled while running and sends set_thresholds
+      const slider = screen.getByLabelText(/Min confidence/i);
+      expect(slider).toBeEnabled();
+
+      // Idle timeout emits suggest_review -> advisory banner shown, speakDraft NOT called!
+      await act(async () => {
+        activeWs!.onmessage?.({
+          data: JSON.stringify({
+            event: "suggest_review",
+            state: "Review",
+            reason: "idle_timeout_review_only_no_auto_speech",
+          }),
+        });
+      });
+      expect(await screen.findByText(/never auto-speaks/i)).toBeInTheDocument();
+      expect(client.speakDraft).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole("button", { name: /Stop Camera/i }));
+      expect(sent.some((s) => JSON.parse(s).action === "stop")).toBe(true);
+    } finally {
+      Object.defineProperty(globalThis, "WebSocket", {
+        configurable: true,
+        value: originalWs,
+      });
+    }
   });
 });

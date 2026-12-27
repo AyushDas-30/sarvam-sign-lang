@@ -68,10 +68,20 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   const [bootError, setBootError] = useState<string | null>(null);
   const [offlineExamples, setOfflineExamples] = useState<OfflineExample[]>([]);
   const [visionStatus, setVisionStatus] = useState<VisionStatusMessage | null>(null);
+  const [visionRunning, setVisionRunning] = useState(false);
+  const [visionPreviewUrl, setVisionPreviewUrl] = useState<string | null>(null);
+  const [visionError, setVisionError] = useState<string | null>(null);
+  const [visionSuggestReview, setVisionSuggestReview] = useState(false);
+  const [visionAcceptedFlash, setVisionAcceptedFlash] = useState<string | null>(null);
+  const [visionMinConfidence, setVisionMinConfidence] = useState(0.5);
+  const flashTimerRef = useRef<number | null>(null);
   const [wsConnectionState, setWsConnectionState] = useState<
     "connecting" | "connected" | "closed" | "unavailable"
   >("connecting");
   const [wsRetryTick, setWsRetryTick] = useState(0);
+  const wsRef = useRef<WebSocket | null>(null);
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
 
   // Unified student token buffer & revision state
   const [buffer, setBuffer] = useState(() => createInitialBuffer("od-IN"));
@@ -97,6 +107,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [audioCacheKey, setAudioCacheKey] = useState<string | null>(null);
   const [fullTextOpen, setFullTextOpen] = useState(false);
+  const [fullCaptionOpen, setFullCaptionOpen] = useState(false);
 
   // Staff caption & clip lookup state
   const [captionResult, setCaptionResult] = useState<STTResponse | null>(null);
@@ -152,6 +163,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   useEffect(() => {
     return () => {
       draftAbortRef.current?.abort();
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
       if (audioElRef.current) audioElRef.current.pause();
       if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
     };
@@ -176,6 +188,9 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       setBuffer((prev) => (prev.tokens.length === 0 && prev.revision === 0 ? { ...prev, targetLang: defaultLang } : prev));
       const allowedVoices = caps.languages[defaultLang]?.voices ?? ["shubh"];
       setVoice((prev) => (allowedVoices.includes(prev) ? prev : allowedVoices[0]));
+      if (caps.model_bundle?.min_confidence !== undefined) {
+        setVisionMinConfidence(caps.model_bundle.min_confidence);
+      }
 
       try {
         const { data: ex } = await client.getOfflineExamples(controller.signal);
@@ -204,7 +219,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     void loadBackendMetadata();
   }, [loadBackendMetadata]);
 
-  // Origin-checked WebSocket /vision status connection
+  // Origin-checked WebSocket /vision live recognition & status connection
   useEffect(() => {
     if (disableWebSocket || typeof WebSocket === "undefined") {
       setWsConnectionState("unavailable");
@@ -219,6 +234,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     setWsConnectionState("connecting");
     try {
       ws = new WebSocket(buildWsUrl(client.baseUrl, "/vision"));
+      wsRef.current = ws;
       ws.onopen = () => {
         if (!cancelled) setWsConnectionState("connected");
       };
@@ -227,21 +243,81 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         try {
           const parsed = JSON.parse(String(event.data)) as VisionStatusMessage;
           setVisionStatus(parsed);
+          if (parsed.preview_jpeg_b64) {
+            setVisionPreviewUrl(`data:image/jpeg;base64,${parsed.preview_jpeg_b64}`);
+          }
+          if (parsed.event === "status") {
+            setVisionRunning(Boolean(parsed.running));
+            if (parsed.running) setVisionError(null);
+            if (!parsed.running && parsed.reason) {
+              setVisionPreviewUrl(null);
+            }
+          } else if (parsed.event === "accepted" && parsed.label && parsed.event_id) {
+            setVisionSuggestReview(false);
+            const next = appendToken(bufferRef.current, parsed.label, {
+              source: "camera",
+              eventId: parsed.event_id,
+            });
+            if (next !== bufferRef.current) {
+              setVisionAcceptedFlash(parsed.label);
+              if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+              flashTimerRef.current = window.setTimeout(() => {
+                setVisionAcceptedFlash(null);
+              }, 1400);
+              bufferRef.current = next;
+              bufferRevisionRef.current = next.revision;
+              setBuffer(next);
+              // Invalidate any stale draft on camera token acceptance (same path as manual edits).
+              draftSeqRef.current += 1;
+              if (draftAbortRef.current) {
+                draftAbortRef.current.abort();
+                draftAbortRef.current = null;
+              }
+              setDraftLoading(false);
+              setDraftStale((prev) => (draftRef.current ? true : prev));
+              revokeAudioUrl();
+              void client
+                .editSession({
+                  session_id: sessionIdRef.current,
+                  glosses: next.tokens.map((t) => t.gloss),
+                  target_lang: next.targetLang,
+                })
+                .catch(() => undefined);
+            }
+          } else if (parsed.event === "suggest_review") {
+            setVisionSuggestReview(true);
+          } else if (parsed.event === "stopped") {
+            setVisionRunning(false);
+            setVisionPreviewUrl(null);
+          } else if (parsed.event === "error") {
+            setVisionRunning(false);
+            setVisionPreviewUrl(null);
+            setVisionError(parsed.message || parsed.reason || "Camera recognition stopped.");
+          }
         } catch {
-          // Ignore malformed WS status frames
+          // Ignore malformed WS frames
         }
       };
       ws.onerror = () => {
-        if (!cancelled) setWsConnectionState("unavailable");
+        if (!cancelled) {
+          setWsConnectionState("unavailable");
+          setVisionRunning(false);
+          setVisionPreviewUrl(null);
+        }
       };
       ws.onclose = () => {
-        if (!cancelled) setWsConnectionState("closed");
+        if (!cancelled) {
+          setWsConnectionState("closed");
+          setVisionRunning(false);
+          setVisionPreviewUrl(null);
+        }
       };
     } catch {
       setWsConnectionState("unavailable");
     }
     return () => {
       cancelled = true;
+      wsRef.current = null;
       if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
         try {
           ws.send(JSON.stringify({ action: "stop" }));
@@ -251,7 +327,62 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         ws.close();
       }
     };
-  }, [client.baseUrl, disableWebSocket, activeMode, wsRetryTick]);
+  }, [client, disableWebSocket, activeMode, wsRetryTick, revokeAudioUrl]);
+
+  // Keep latest draft in a ref so WS callbacks mark drafts stale without reconnecting WS.
+  const draftRef = useRef<DraftResponse | null>(null);
+  draftRef.current = draft;
+
+  // Tell live decision engine whether tokens exist (for review-only idle timeout).
+  useEffect(() => {
+    const ws = wsRef.current;
+    if (visionRunning && ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ action: "set_has_tokens", has_tokens: buffer.tokens.length > 0 }));
+    }
+  }, [visionRunning, buffer.tokens.length]);
+
+  const handleStartVision = useCallback(() => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setVisionError("Vision WebSocket is not connected. Reconnect and try again.");
+      setWsRetryTick((t) => t + 1);
+      return;
+    }
+    setVisionError(null);
+    setVisionSuggestReview(false);
+    ws.send(
+      JSON.stringify({
+        action: "start",
+        session_id: sessionId,
+        camera_index: 0,
+        camera_backend: "dshow",
+        include_preview: true,
+        min_confidence: visionMinConfidence,
+      }),
+    );
+  }, [sessionId, visionMinConfidence]);
+
+  const handleStopVision = useCallback(() => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ action: "stop" }));
+    }
+    setVisionRunning(false);
+    setVisionPreviewUrl(null);
+    setVisionSuggestReview(false);
+    setVisionAcceptedFlash(null);
+  }, []);
+
+  const handleVisionMinConfidenceChange = useCallback(
+    (value: number) => {
+      setVisionMinConfidence(value);
+      const ws = wsRef.current;
+      if (visionRunning && ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ action: "set_thresholds", min_confidence: value }));
+      }
+    },
+    [visionRunning],
+  );
 
   // Mark any active draft stale and abort in-flight draft requests on every edit/language change (T06)
   const invalidateActiveDraft = useCallback(
@@ -744,6 +875,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
 
   // Close & reset session (T12, T15)
   const handleCloseSession = useCallback(async () => {
+    handleStopVision();
     draftSeqRef.current += 1;
     draftAbortRef.current?.abort();
     revokeAudioUrl();
@@ -773,7 +905,33 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     const nextId = makeSessionId();
     setSessionId(nextId);
     setSessionNotice(`Session cleared and temporary data removed. New session: ${nextId}`);
-  }, [revokeAudioUrl, capabilities?.default_target_lang, activeMode, client, sessionId, addDiag]);
+  }, [handleStopVision, revokeAudioUrl, capabilities?.default_target_lang, activeMode, client, sessionId, addDiag]);
+
+  const handleNewTurn = useCallback(() => {
+    draftSeqRef.current += 1;
+    draftAbortRef.current?.abort();
+    draftAbortRef.current = null;
+    setDraftLoading(false);
+    setDraft(null);
+    setDraftStale(false);
+    setOverrideText("");
+    setStudentError(null);
+    setVisionSuggestReview(false);
+    setVisionAcceptedFlash(null);
+    revokeAudioUrl();
+    setCaptionResult(null);
+    setManualCaptionText(null);
+    setConceptsResult(null);
+    setStaffError(null);
+    const next = clearTokens(bufferRef.current);
+    bufferRef.current = next;
+    bufferRevisionRef.current = next.revision;
+    setBuffer(next);
+    if (activeMode !== "unreachable" && activeMode !== "offline_demo") {
+      void client.editSession({ session_id: sessionId, glosses: [] }).catch(() => undefined);
+    }
+    setSessionNotice("Cleared current turn. Ready for the next exchange.");
+  }, [revokeAudioUrl, activeMode, client, sessionId]);
 
   const handleNewSession = useCallback(() => {
     revokeAudioUrl();
@@ -843,6 +1001,14 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
           </div>
 
           <div className="status-pills">
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={handleNewTurn}
+              disabled={buffer.tokens.length === 0 && !draft && !captionResult && !manualCaptionText}
+            >
+              New Turn
+            </button>
             <span className="pill pill-privacy">
               <IconShield />
               Frames local · Audio not saved
@@ -909,6 +1075,12 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
             capabilities={capabilities}
             activeMode={activeMode}
             visionStatus={visionStatus}
+            visionRunning={visionRunning}
+            visionPreviewUrl={visionPreviewUrl}
+            visionError={visionError}
+            visionSuggestReview={visionSuggestReview}
+            visionAcceptedFlash={visionAcceptedFlash}
+            visionMinConfidence={visionMinConfidence}
             wsConnectionState={wsConnectionState}
             tokens={buffer.tokens}
             revision={buffer.revision}
@@ -943,6 +1115,9 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
             onReplay={handleReplay}
             onOpenFullText={() => setFullTextOpen(true)}
             onRetryVision={() => setWsRetryTick((t) => t + 1)}
+            onStartVision={handleStartVision}
+            onStopVision={handleStopVision}
+            onVisionMinConfidenceChange={handleVisionMinConfidenceChange}
           />
 
           <StaffPanel
@@ -959,6 +1134,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
             }
             onManualCaptionSubmit={handleManualCaptionSubmit}
             onClearCaption={handleClearCaption}
+            onOpenFullCaption={() => setFullCaptionOpen(true)}
             onMicError={setStaffError}
           />
         </main>
@@ -966,6 +1142,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         <OfflineExamplesPanel
           examples={offlineExamples}
           unreachable={activeMode === "unreachable"}
+          defaultOpen={activeMode === "offline_demo" || activeMode === "unreachable"}
           onLoadExample={handleLoadOfflineExample}
         />
 
@@ -987,6 +1164,14 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         englishText={draft?.source_sentence || ""}
         languageLabel={activeLangLabel}
         onClose={() => setFullTextOpen(false)}
+      />
+
+      <FullTextModal
+        open={fullCaptionOpen}
+        translatedText={captionResult?.transcript || manualCaptionText || ""}
+        englishText=""
+        languageLabel={captionResult?.detected_language || "Staff Reply"}
+        onClose={() => setFullCaptionOpen(false)}
       />
     </>
   );

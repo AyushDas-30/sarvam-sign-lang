@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Optional
+import asyncio
+from typing import Any, Optional
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,6 +16,7 @@ from src.sarvam.config import Settings, load_settings
 from src.sarvam.errors import SarvamIntegrationError
 from src.sarvam.offline import get_offline_example, list_offline_examples
 from src.sarvam.validators import load_clip_manifest
+from src.vision.service import LiveVisionService, VisionStartConfig
 
 
 class DraftRequest(BaseModel):
@@ -50,17 +52,23 @@ class ConceptRequest(BaseModel):
 def create_app(
     settings: Settings | None = None,
     sarvam: SarvamService | None = None,
+    vision_service: LiveVisionService | None = None,
 ) -> FastAPI:
     cfg = settings or load_settings()
     pipeline = ConversationPipeline(cfg, sarvam=sarvam)
+    vision = vision_service or LiveVisionService(
+        bundle_provider=pipeline.get_model_bundle,
+        mediapipe_dir=cfg.model_dir.parent / "mediapipe",
+    )
 
     app = FastAPI(
         title="SignSetu Local Service",
-        version="0.2.0-phase2",
+        version="0.5.0-phase5",
         docs_url="/docs",
     )
     app.state.settings = cfg
     app.state.pipeline = pipeline
+    app.state.vision = vision
 
     app.add_middleware(
         CORSMiddleware,
@@ -80,7 +88,7 @@ def create_app(
             "status": "ok",
             "active_mode": cfg.active_mode,
             "has_api_key": cfg.has_api_key,
-            "phase": "phase-2-interface",
+            "phase": "phase-5-integration",
         }
 
     @app.get("/capabilities")
@@ -187,22 +195,60 @@ def create_app(
                 status_code=400,
                 detail="session_id query parameter or X-Session-ID header is required.",
             )
+        vision.stop(sid)
         return pipeline.close_session(sid)
 
     @app.websocket("/vision")
     async def vision_ws(ws: WebSocket) -> None:
-        """WebSocket contract stub for Phase 1 with strict origin validation."""
+        """Origin-checked WebSocket for live local gesture events (never sends frames to cloud)."""
         origin = ws.headers.get("origin")
         if origin is not None and origin not in cfg.allowed_origins:
             await ws.close(code=1008, reason="Origin not allowed")
             return
         await ws.accept()
         caps = pipeline.get_capabilities()
+        loop = asyncio.get_running_loop()
+        event_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=32)
+        owned_session_id: Optional[str] = None
+
+        def _enqueue(payload: dict[str, Any]) -> None:
+            def _put() -> None:
+                if event_queue.full():
+                    # Drop oldest transient prediction frame first so critical events are never lost.
+                    try:
+                        oldest = event_queue.get_nowait()
+                        if oldest.get("event") in ("accepted", "released", "suggest_review", "error", "stopped"):
+                            try:
+                                event_queue.put_nowait(oldest)
+                            except asyncio.QueueFull:
+                                pass
+                    except asyncio.QueueEmpty:
+                        pass
+                try:
+                    event_queue.put_nowait(payload)
+                except asyncio.QueueFull:
+                    pass
+
+            try:
+                if not loop.is_closed():
+                    loop.call_soon_threadsafe(_put)
+            except RuntimeError:
+                pass
+
+        async def _sender() -> None:
+            while True:
+                item = await event_queue.get()
+                await ws.send_json(item)
+
+        sender_task = asyncio.create_task(_sender())
         try:
             await ws.send_json(
                 {
                     "event": "status",
+                    "running": False,
                     "camera_recognition_available": caps["camera_recognition_available"],
+                    "recognizable_labels": caps["recognizable_labels"],
+                    "model_bundle": caps["model_bundle"],
                     "reason": caps["camera_status_reason"],
                     "fallback": "manual_selection",
                 }
@@ -210,20 +256,92 @@ def create_app(
             while True:
                 msg = await ws.receive_json()
                 action = msg.get("action") if isinstance(msg, dict) else None
-                if action == "stop":
+                if action == "start":
+                    req_session = str(msg.get("session_id") or "default-vision-session")[:128]
+                    cam_idx = int(msg.get("camera_index", 0))
+                    cam_backend = str(msg.get("camera_backend", "auto"))
+                    include_preview = bool(msg.get("include_preview", True))
+                    raw_conf = msg.get("min_confidence")
+                    raw_margin = msg.get("min_margin")
+                    cfg_start = VisionStartConfig(
+                        session_id=req_session,
+                        camera_index=cam_idx,
+                        camera_backend=cam_backend if cam_backend in ("auto", "dshow", "msmf") else "auto",
+                        include_preview=include_preview,
+                        min_confidence=float(raw_conf) if raw_conf is not None else None,
+                        min_margin=float(raw_margin) if raw_margin is not None else None,
+                    )
+                    started, reason = vision.start(cfg_start, _enqueue)
+                    if started:
+                        owned_session_id = req_session
+                    else:
+                        await ws.send_json(
+                            {
+                                "event": "status",
+                                "running": False,
+                                "camera_recognition_available": False if not caps["camera_recognition_available"] else True,
+                                "reason": reason,
+                                "fallback": "manual_selection",
+                            }
+                        )
+                elif action == "stop":
+                    if owned_session_id is not None:
+                        vision.stop(owned_session_id)
+                        owned_session_id = None
+                    # Drain any trailing transient predictions before confirming stopped.
+                    while not event_queue.empty():
+                        try:
+                            event_queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
                     await ws.send_json({"event": "stopped", "devices_released": True})
-                    await ws.close()
-                    return
-                await ws.send_json(
-                    {
-                        "event": "status",
-                        "camera_recognition_available": caps["camera_recognition_available"],
-                        "reason": caps["camera_status_reason"],
-                        "fallback": "manual_selection",
-                    }
-                )
+                elif action == "set_has_tokens":
+                    if owned_session_id is not None:
+                        vision.set_has_tokens(owned_session_id, bool(msg.get("has_tokens", False)))
+                elif action == "set_thresholds":
+                    if owned_session_id is not None:
+                        raw_conf = msg.get("min_confidence")
+                        raw_margin = msg.get("min_margin")
+                        updated = vision.set_thresholds(
+                            owned_session_id,
+                            min_confidence=float(raw_conf) if raw_conf is not None else None,
+                            min_margin=float(raw_margin) if raw_margin is not None else None,
+                        )
+                        if updated is not None:
+                            await ws.send_json(
+                                {
+                                    "event": "status",
+                                    "running": vision.is_running,
+                                    "camera_recognition_available": True,
+                                    "thresholds": updated,
+                                }
+                            )
+                elif action == "reset":
+                    if owned_session_id is not None:
+                        vision.reset_decision(owned_session_id)
+                else:
+                    fresh_caps = pipeline.get_capabilities()
+                    await ws.send_json(
+                        {
+                            "event": "status",
+                            "running": vision.is_running,
+                            "camera_recognition_available": fresh_caps["camera_recognition_available"],
+                            "recognizable_labels": fresh_caps["recognizable_labels"],
+                            "model_bundle": fresh_caps["model_bundle"],
+                            "reason": fresh_caps["camera_status_reason"],
+                            "fallback": "manual_selection",
+                        }
+                    )
         except WebSocketDisconnect:
             return
+        finally:
+            if owned_session_id is not None:
+                vision.stop(owned_session_id)
+            sender_task.cancel()
+            try:
+                await sender_task
+            except asyncio.CancelledError:
+                pass
 
     return app
 

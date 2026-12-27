@@ -15,6 +15,7 @@ import type {
 } from "../types/api";
 import {
   IconCheck,
+  IconExpand,
   IconInfo,
   IconMic,
   IconReplay,
@@ -43,6 +44,7 @@ interface StaffPanelProps {
   onSubmitAudioWav: (wav: WavEncodeResult, filename: string, sourceHint: string, sttMode: string) => void;
   onManualCaptionSubmit: (text: string, sourceHint: string) => void;
   onClearCaption: () => void;
+  onOpenFullCaption: () => void;
   onMicError: (err: StaffErrorState) => void;
 }
 
@@ -58,6 +60,7 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
   onSubmitAudioWav,
   onManualCaptionSubmit,
   onClearCaption,
+  onOpenFullCaption,
   onMicError,
 }) => {
   const [micConsent, setMicConsent] = useState(false);
@@ -359,21 +362,32 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
         <div className="draft-meta">
           <strong>Full Caption (shown first)</strong>
           {activeCaption && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={onClearCaption}
-              aria-label="Clear caption"
-            >
-              <IconTrash />
-              Clear Caption
-            </button>
+            <div className="btn-row" style={{ gap: "0.4rem" }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={onOpenFullCaption}
+                aria-label="Show caption full screen"
+              >
+                <IconExpand />
+                Show Text
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={onClearCaption}
+                aria-label="Clear caption"
+              >
+                <IconTrash />
+                Clear Caption
+              </button>
+            </div>
           )}
         </div>
 
         {activeCaption ? (
           <>
-            <p className="caption-text indic-text">{activeCaption}</p>
+            <p className="caption-text caption-text-lg indic-text">{activeCaption}</p>
             <p className="muted-note">
               {captionResult ? (
                 <>
