@@ -269,7 +269,11 @@ def test_t08_languages_and_unsupported_voice(tmp_path: Path) -> None:
     app = create_app(settings=_make_settings(tmp_path))
     client = TestClient(app)
 
-    for lang in ("en-IN", "hi-IN", "od-IN"):
+    for lang, expected_voice in (
+        ("en-IN", "shubh_en_narration"),
+        ("hi-IN", "shubh_hi_customer"),
+        ("od-IN", "subhashree_or_customer"),
+    ):
         d = client.post(
             "/draft",
             json={"session_id": f"t08-{lang}", "glosses": ["I", "NEED", "HELP"], "target_lang": lang},
@@ -283,7 +287,7 @@ def test_t08_languages_and_unsupported_voice(tmp_path: Path) -> None:
                 "draft_id": d["draft_id"],
                 "revision": d["revision"],
                 "confirmed": True,
-                "voice": "shubh",
+                "voice": expected_voice,
             },
         )
         assert s.status_code == 200
@@ -530,21 +534,21 @@ def test_t12_session_isolation_and_audio_cache_keys(tmp_path: Path) -> None:
     # First speak in s1 misses cache; identical repeat hits cache.
     sp1 = client.post(
         "/speak",
-        json={"session_id": "s1", "draft_id": d1["draft_id"], "revision": d1["revision"], "confirmed": True, "voice": "shubh"},
+        json={"session_id": "s1", "draft_id": d1["draft_id"], "revision": d1["revision"], "confirmed": True, "voice": "subhashree_or_customer"},
     ).json()
     assert sp1["cache_hit"] is False
     sp1_repeat = client.post(
         "/speak",
-        json={"session_id": "s1", "draft_id": d1["draft_id"], "revision": d1["revision"], "confirmed": True, "voice": "shubh"},
+        json={"session_id": "s1", "draft_id": d1["draft_id"], "revision": d1["revision"], "confirmed": True, "voice": "subhashree_or_customer"},
     ).json()
     assert sp1_repeat["cache_hit"] is True
 
     # Voice change misses cache.
-    sp1_priya = client.post(
+    sp1_alt = client.post(
         "/speak",
-        json={"session_id": "s1", "draft_id": d1["draft_id"], "revision": d1["revision"], "confirmed": True, "voice": "priya"},
+        json={"session_id": "s1", "draft_id": d1["draft_id"], "revision": d1["revision"], "confirmed": True, "voice": "debasish_or_narration"},
     ).json()
-    assert sp1_priya["cache_hit"] is False
+    assert sp1_alt["cache_hit"] is False
 
     # Edited text misses cache.
     sp1_edit = client.post(
@@ -554,7 +558,7 @@ def test_t12_session_isolation_and_audio_cache_keys(tmp_path: Path) -> None:
             "draft_id": d1["draft_id"],
             "revision": d1["revision"],
             "confirmed": True,
-            "voice": "shubh",
+            "voice": "subhashree_or_customer",
             "override_text": "ମୋତେ ଜରୁରୀ ସାହାଯ୍ୟ ଦରକାର।",
         },
     ).json()
@@ -563,7 +567,7 @@ def test_t12_session_isolation_and_audio_cache_keys(tmp_path: Path) -> None:
     # Session s2 must NOT reuse s1's audio cache!
     sp2 = client.post(
         "/speak",
-        json={"session_id": "s2", "draft_id": d2["draft_id"], "revision": d2["revision"], "confirmed": True, "voice": "shubh"},
+        json={"session_id": "s2", "draft_id": d2["draft_id"], "revision": d2["revision"], "confirmed": True, "voice": "subhashree_or_customer"},
     ).json()
     assert sp2["cache_hit"] is False
 
@@ -695,7 +699,7 @@ def test_live_sdk_adapter_signatures_and_bounded_retries(tmp_path: Path) -> None
     )
     svc.draft_sentence(["I", "NEED", "HELP"])
     svc.translate("I need help.", "od-IN")
-    svc.synthesize_speech("ମୋତେ ସାହାଯ୍ୟ ଦରକାର।", language_code="od-IN", voice="shubh", pace=1.0)
+    svc.synthesize_speech("ମୋତେ ସାହାଯ୍ୟ ଦରକାର।", language_code="od-IN", voice="subhashree_or_customer", pace=1.0)
     svc.transcribe_audio(generate_test_wav(0.3), content_type="audio/wav", source_hint="en-IN")
 
     assert calls[0][1]["model"] == "sarvam-105b-conversations"

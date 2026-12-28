@@ -6,9 +6,9 @@
     30,
     142
   ],
-  "total_input_records": 161,
-  "valid_records": 107,
-  "invalid_or_rejected_count": 54,
+  "total_input_records": 244,
+  "valid_records": 180,
+  "invalid_or_rejected_count": 64,
   "all_samples_valid": false,
   "split_summary": {
     "strategy": "session_holdout_1signer",
@@ -16,8 +16,8 @@
     "unseen_signer_note": "Unavailable \u2014 only one signer present; results reflect session holdout only.",
     "splits": {
       "train": {
-        "clip_count": 52,
-        "recording_count": 52,
+        "clip_count": 100,
+        "recording_count": 100,
         "signers": [
           "S01"
         ],
@@ -26,16 +26,16 @@
         ],
         "class_counts": {
           "BACKGROUND": 13,
-          "HELP": 9,
-          "I": 7,
-          "NEED": 9,
-          "NO": 11,
-          "YES": 3
+          "HELP": 18,
+          "I": 15,
+          "NEED": 11,
+          "NO": 18,
+          "YES": 25
         }
       },
       "val": {
-        "clip_count": 13,
-        "recording_count": 13,
+        "clip_count": 26,
+        "recording_count": 26,
         "signers": [
           "S01"
         ],
@@ -44,16 +44,16 @@
         ],
         "class_counts": {
           "BACKGROUND": 3,
-          "HELP": 2,
-          "I": 2,
-          "NEED": 2,
-          "NO": 3,
-          "YES": 1
+          "HELP": 5,
+          "I": 4,
+          "NEED": 3,
+          "NO": 5,
+          "YES": 6
         }
       },
       "test": {
-        "clip_count": 42,
-        "recording_count": 42,
+        "clip_count": 54,
+        "recording_count": 54,
         "signers": [
           "S01"
         ],
@@ -61,9 +61,10 @@
           "S01:sess02"
         ],
         "class_counts": {
+          "BACKGROUND": 12,
           "HELP": 8,
-          "I": 8,
-          "NEED": 9,
+          "I": 9,
+          "NEED": 8,
           "NO": 7,
           "YES": 10
         }
@@ -87,6 +88,6 @@
     ]
   },
   "invalid_reason_counts": {
-    "rejected_low_evidence": 54
+    "rejected_low_evidence": 64
   }
 }

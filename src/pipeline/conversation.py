@@ -283,7 +283,7 @@ class ConversationPipeline:
             lang = record.target_lang
             text_to_speak = override_text.strip() if override_text and override_text.strip() else record.translated_text
 
-        chosen_voice = voice or DEFAULT_VOICE_BY_LANG.get(lang, "shubh")
+        chosen_voice = voice or DEFAULT_VOICE_BY_LANG.get(lang, "subhashree_or_customer")
         validate_tts_options(lang, chosen_voice, pace)
 
         # Key audio cache strictly by exact text + lang + model + voice + pace (session-scoped).

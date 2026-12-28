@@ -138,3 +138,67 @@ Measured results, phase status, and blockers. Dates in IST. Leave unmeasured val
   - Pilot human ISL recordings (`I`, `NEED`, `HELP`, `YES`, `NO` + `BACKGROUND` subtypes): **0 recorded yet** (require signer verification, private consent in `data/private/`, and physical webcam capture via `scripts/record_pilot.py`).
   - Rights-cleared reference clips in `assets/sign_cards/manifest.json`: **0 yet**.
   - Unseen-signer data & fluent ISL signer review: **Unmeasured / Pending**.
+
+
+## Live Sarvam API Verification & Bulbul Speaker Fix (28 Dec 2026 IST, on `main` `6a3fd4e`)
+
+- **Merged `main` (`6a3fd4e`) baseline check**:
+  - `.\.venv\Scripts\python.exe -m pytest -q` → **81 passed, 1 warning in 29.78s** (after speaker fix: **81 passed, 1 warning in 16.94s**).
+  - `npm --prefix frontend run typecheck` + `npm --prefix frontend run build` → **passed in 1.96s** (`dist/assets/index-qg3hfxpJ.js 289.97 kB`, `index-DpWeBE3W.css 13.92 kB`).
+  - `npm --prefix frontend run test` → **16 passed (16)** across 4 test files on `6a3fd4e`.
+- **Live bug caught & fixed (`bulbul:v4-flash` speaker IDs)**:
+  - Bare speaker names (`"shubh"`, `"priya"`, `"kavya"`, `"rahul"`) returned HTTP `400`: `Speaker 'shubh' is not compatible with model bulbul:v4-flash`.
+  - Updated `src/sarvam/config.py`, `src/pipeline/conversation.py`, `frontend/src/App.tsx`, `frontend/src/components/StudentPanel.tsx`, and `tests/test_phase1_acceptance.py` to use full verified `bulbul:v4-flash` IDs returned by the live API:
+    - `od-IN`: `subhashree_or_customer` (default), `debasish_or_narration`, `rashmita_or_companion`, `manas_or_customer`
+    - `hi-IN`: `shubh_hi_customer` (default), `priya_hi_recovery`, `kavya_hi_conversational`, `rahul_hi_conversational`
+    - `en-IN`: `shubh_en_narration` (default), `simran_en_conversation`, `dev_en_conversational`, `ishita_en_customer`
+- **Real live round-trip results (`MOCK_SARVAM=false`, zero audio saved to disk, no credentials printed)**:
+  - **Odia (`od-IN`)**:
+    - `sarvam-105b-conversations` draft (`1571 ms`): `"I need help."`
+    - `mayura:v1` translate (`649 ms`): `"ମୋତେ ସାହାଯ୍ୟ ଆବଶ୍ୟକ।"`
+    - `bulbul:v4-flash` (`subhashree_or_customer`, `506 ms`): `70,960 bytes` WAV
+    - `saaras:v4` STT (`656 ms`): **`'ମୋତେ ସାହାଯ୍ୟ ଆବଶ୍ୟକ।'`** (`detected_language=od-IN`, exact match)
+    - `concepts`: `clips=0`, `show_caption_only=True` (no unverified clips invented)
+  - **Hindi (`hi-IN`)**:
+    - `sarvam-105b-conversations` draft (`969 ms`): `"I need help."`
+    - `mayura:v1` translate (`639 ms`): `"मुझे सहायता चाहिए।"`
+    - `bulbul:v4-flash` (`shubh_hi_customer`, `406 ms`): `45,908 bytes` WAV
+    - `saaras:v4` STT (`257 ms`): **`'मुझे सहायता चाहिए।'`** (`detected_language=hi-IN`, exact match)
+    - `concepts`: `clips=0`, `show_caption_only=True`
+  - Marked `tested_live: True` for `od-IN` and `hi-IN` in `src/sarvam/config.py` (`en-IN` stays `False` until a live `en-IN` call runs).
+  - Note: sending a 0.6s synthetic sine tone to `saaras:v4` returned an empty transcript, which our client cleanly rejected with `MalformedResponseError` instead of inventing a caption.
+  - Indus credit delta before/after: **Unmeasured** (recheck balance in Indus dashboard).
+
+## Post-Top-Up Dataset & Baseline Retrain (`0.3.0-s01`, 28 Dec 2026 IST)
+
+- **Updated `S01` dataset (`218` total clips, `154` usable / accepted, `64` low-evidence rejected)**:
+  - `S01/sess01` (`100` accepted): `BACKGROUND` 16, `HELP` 23, `I` 7, `NEED` 8, `NO` 15, `YES` 31 (`train=80`, `val=20`).
+  - `S01/sess02` (`54` accepted, held-out test session): `BACKGROUND` 12 (`random_movement` 5, `transition` 2, `unrelated_gesture` 5), `HELP` 8, `I` 9, `NEED` 8, `NO` 7, `YES` 10.
+- **Updated local bundle `models/current/` (`0.3.0-s01`, `models/reports/phase4_baseline_report.json`)**:
+  - Strategy: `session_holdout_1signer` (`zero_recording_leakage: true`, `unseen_signer_eval_available: false`).
+  - Validation-tuned thresholds: `min_confidence=0.45`, `min_margin=0.05` (val `unknown_rejection_rate=1.0`, `3/3`).
+  - Held-out `sess02` (`n=54`):
+    - **Unknown rejection (`BACKGROUND`, `n=12`): `83.33%` (10/12 rejected)** (was `null` / 0 clips in `0.2.0-s01-local`).
+    - **Raw top-3 accuracy: `90.74%`** (up from `85.71%`); **Raw top-1: `48.15%`**; **Raw Macro-F1: `0.4553`**.
+    - **Rejection-gated positives (`n=42`): `47.62%` (20/42 accepted correct, up from `35.71%`)**.
+    - **`YES` F1 jumped `0.1818 → 0.6087` (recall `1/10 → 7/10`)**; **`HELP` recall jumped `50% → 87.5%`**; `NEED` F1 `0.8000` (`6/8`); remaining weak classes: `I` (`1/9`, confused 7× with `HELP`) and `NO` (`2/7`, confused 3× with `YES` — class imbalance `YES=31` vs `I=7`, `NO=15` in `sess01`).
+    - `holdout_quality_gate`: `20/50` (`0.40`, up from `0.30`).
+- **Added `pytest.ini`** ignoring the upstream Starlette `httpx`/`httpx2` `TestClient` deprecation warning.
+
+## Balanced `S01` Dataset & Baseline Retrain (`0.4.0-s01`, 28 Dec 2026 IST)
+
+- **Updated `S01` dataset (`244` total clips, `180` accepted, `64` low-evidence rejected)**:
+  - `S01/sess01` (`126` accepted): `BACKGROUND` 16, `HELP` 23, `I` 19, `NEED` 14, `NO` 23, `YES` 31 (`train=100`, `val=26`).
+  - `S01/sess02` (`54` accepted, held-out test): `BACKGROUND` 12, `HELP` 8, `I` 9, `NEED` 8, `NO` 7, `YES` 10.
+- **Updated local bundle `models/current/` (`0.4.0-s01`, `models/reports/phase4_baseline_report.json`)**:
+  - Strategy: `session_holdout_1signer` (`zero_recording_leakage: true`, `unseen_signer_eval_available: false`).
+  - Validation (`n=26`): raw top-1 `0.6923`, raw top-3 `1.0000`, Macro-F1 `0.7110`, tuned thresholds `min_confidence=0.45`, `min_margin=0.05` (val `unknown_rejection_rate=1.0`, `3/3`).
+  - Held-out `sess02` (`n=54`):
+    - **Unknown rejection (`BACKGROUND`, `n=12`): `91.67%` (11/12 rejected)** (up from `83.33%`).
+    - **Raw top-3 accuracy: `98.15%` (53/54)** (up from `90.74%`).
+    - **Raw top-1 accuracy: `64.81%` (35/54)** (up from `48.15%`).
+    - **Raw Macro-F1: `0.6414`** (up from `0.4553`).
+    - **Rejection-gated positives correct (`n=42`): `61.90%` (26/42)** (up from `47.62%`).
+    - **Per-class F1 / recall:** `NEED` `0.9412` (`8/8`), `I` `0.8421` (`8/9`, jumped from `1/9`), `HELP` `0.7000` (`7/8`), `YES` `0.6316` (`6/10`), `NO` `0.4000` (`3/7`).
+    - `holdout_quality_gate`: `26/50` (`0.52`, up from `0.40`).
+- **Remaining limitation (disclose honestly in README/demo):** single signer only (`unseen_signer_eval_available: false`); `NO` vs `YES` remains the main confusion (`2` `NO`→`YES`, `2` `YES`→`NO`).

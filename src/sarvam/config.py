@@ -24,30 +24,45 @@ INITIAL_LANGUAGE_MATRIX: dict[str, dict[str, object]] = {
         "input_speech": True,
         "output_speech": True,
         "tested_live": False,
-        "voices": ["shubh", "priya", "rahul"],
+        "voices": [
+            "shubh_en_narration",
+            "simran_en_conversation",
+            "dev_en_conversational",
+            "ishita_en_customer",
+        ],
     },
     "hi-IN": {
         "label": "Hindi",
         "text_translation": True,
         "input_speech": True,
         "output_speech": True,
-        "tested_live": False,
-        "voices": ["shubh", "priya", "kavya"],
+        "tested_live": True,
+        "voices": [
+            "shubh_hi_customer",
+            "priya_hi_recovery",
+            "kavya_hi_conversational",
+            "rahul_hi_conversational",
+        ],
     },
     "od-IN": {
         "label": "Odia",
         "text_translation": True,
         "input_speech": True,
         "output_speech": True,
-        "tested_live": False,
-        "voices": ["shubh", "priya"],
+        "tested_live": True,
+        "voices": [
+            "subhashree_or_customer",
+            "debasish_or_narration",
+            "rashmita_or_companion",
+            "manas_or_customer",
+        ],
     },
 }
 
 DEFAULT_VOICE_BY_LANG: dict[str, str] = {
-    "en-IN": "shubh",
-    "hi-IN": "shubh",
-    "od-IN": "shubh",
+    "en-IN": "shubh_en_narration",
+    "hi-IN": "shubh_hi_customer",
+    "od-IN": "subhashree_or_customer",
 }
 
 ALLOWED_TTS_PACES = (0.5, 2.0)  # min, max inclusive

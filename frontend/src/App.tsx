@@ -94,7 +94,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   const bufferRevisionRef = useRef(0);
   bufferRevisionRef.current = buffer.revision;
 
-  const [voice, setVoice] = useState("shubh");
+  const [voice, setVoice] = useState("subhashree_or_customer");
   const [pace, setPace] = useState(1);
   const [formal, setFormal] = useState(false);
   const [contextNote, setContextNote] = useState("");
@@ -197,7 +197,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         setMinConfidence(caps.model_bundle.thresholds.min_confidence);
       }
       setBuffer((prev) => (prev.tokens.length === 0 && prev.revision === 0 ? { ...prev, targetLang: defaultLang } : prev));
-      const allowedVoices = caps.languages[defaultLang]?.voices ?? ["shubh"];
+      const allowedVoices = caps.languages[defaultLang]?.voices ?? ["subhashree_or_customer"];
       setVoice((prev) => (allowedVoices.includes(prev) ? prev : allowedVoices[0]));
 
       try {
@@ -531,7 +531,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
 
   const handleTargetLangChange = useCallback(
     (nextLang: string) => {
-      const allowedVoices = capabilities?.languages[nextLang]?.voices ?? ["shubh"];
+      const allowedVoices = capabilities?.languages[nextLang]?.voices ?? ["subhashree_or_customer"];
       setVoice((prev) => (allowedVoices.includes(prev) ? prev : allowedVoices[0]));
       const next = setBufferTargetLang(bufferRef.current, nextLang);
       applyBufferUpdate(next, undefined, nextLang);
