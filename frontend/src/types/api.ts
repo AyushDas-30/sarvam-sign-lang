@@ -51,6 +51,7 @@ export interface TokenItem {
   event_id: string;
   gloss: string;
   source: "manual" | "camera";
+  uncertain?: boolean;
 }
 
 export interface SessionEditResponse {
@@ -58,6 +59,7 @@ export interface SessionEditResponse {
   revision: number;
   glosses: string[];
   target_lang: string;
+  pending_camera_event_ids?: string[];
 }
 
 export interface DraftResponse {
@@ -170,6 +172,7 @@ export interface VisionStats {
   windows_inferred: number;
   accepted_events: number;
   rejected_events: number;
+  tracking_gap_frames?: number;
   measured_fps: number;
   last_inference_ms: number;
   median_inference_ms: number | null;
@@ -202,6 +205,7 @@ export interface VisionStatusMessage {
   reason?: string | null;
   fallback?: string;
   devices_released?: boolean;
+  uncertain?: boolean;
   stats?: VisionStats;
 }
 

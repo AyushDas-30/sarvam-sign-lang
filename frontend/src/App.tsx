@@ -16,10 +16,12 @@ import { base64AudioToBlobUrl, type WavEncodeResult } from "./lib/audio";
 import {
   appendToken,
   clearTokens,
+  confirmToken,
   createInitialBuffer,
   moveToken,
   removeTokenAt,
   replaceTokenAt,
+  resolvedCameraEventIds,
   setBufferTargetLang,
   setTokensFromGlosses,
   undoLastToken,
@@ -85,7 +87,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   const wsRef = useRef<WebSocket | null>(null);
   const sessionIdRef = useRef("");
   sessionIdRef.current = sessionId;
-  const cameraTokenHandlerRef = useRef<(label: string, eventId: string) => void>(() => undefined);
+  const cameraTokenHandlerRef = useRef<(label: string, eventId: string, uncertain: boolean) => void>(() => undefined);
 
   // Unified student token buffer & revision state
   const [buffer, setBuffer] = useState(() => createInitialBuffer("od-IN"));
@@ -292,8 +294,16 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
           } else if (parsed.event === "accepted") {
             setVisionReviewSuggested(false);
             if (parsed.label && parsed.event_id) {
-              cameraTokenHandlerRef.current(parsed.label, parsed.event_id);
-              setVisionNotice(`Added camera token: ${parsed.label}. Release before repeating.`);
+              const polarity = ["YES", "NO"].includes(parsed.label.trim().toUpperCase());
+              const uncertain = Boolean(parsed.uncertain) || polarity;
+              cameraTokenHandlerRef.current(parsed.label, parsed.event_id, uncertain);
+              setVisionNotice(
+                polarity
+                  ? `Added camera token: ${parsed.label} — confirm polarity before drafting.`
+                  : uncertain
+                  ? `Added uncertain camera token: ${parsed.label} — verify or replace before drafting.`
+                  : `Added camera token: ${parsed.label}. Release before repeating.`,
+              );
             }
           } else if (parsed.event === "released") {
             setVisionNotice("Ready for next sign.");
@@ -375,10 +385,12 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
 
       // Best-effort sync of edit to backend session buffer so server revision advances too.
       if (activeMode !== "unreachable" && activeMode !== "offline_demo") {
+        const resolved = resolvedCameraEventIds(bufferRef.current);
         editQueueRef.current = editQueueRef.current.catch(() => undefined).then(() => {
           if (sessionIdRef.current !== sessionId) return;
           return client.editSession({
             session_id: sessionId, glosses: nextGlosses, target_lang: nextTargetLang,
+            ...(resolved.length ? { resolved_camera_event_ids: resolved } : {}),
           });
         }).catch(() => undefined);
       }
@@ -416,10 +428,11 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
 
   // Camera tokens flow into the EXACT SAME buffer with event_id deduplication.
   const handleCameraAccepted = useCallback(
-    (label: string, eventId: string) => {
+    (label: string, eventId: string, uncertain: boolean) => {
       const next = appendToken(bufferRef.current, label, {
         eventId,
         source: "camera",
+        uncertain,
       });
       if (next === bufferRef.current) return; // Duplicate event_id ignored!
       bufferRef.current = next;
@@ -504,6 +517,11 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     [applyBufferUpdate],
   );
 
+  const handleConfirmToken = useCallback((eventId: string) => {
+    const next = confirmToken(bufferRef.current, eventId);
+    applyBufferUpdate(next, next.tokens.map((t) => t.gloss), next.targetLang);
+  }, [applyBufferUpdate]);
+
   const handleMove = useCallback(
     (from: number, to: number) => {
       const next = moveToken(bufferRef.current, from, to);
@@ -533,8 +551,9 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     bufferRevisionRef.current = next.revision;
     setBuffer(next);
     if (activeMode !== "unreachable" && activeMode !== "offline_demo") {
+      const resolved = resolvedCameraEventIds(next);
       editQueueRef.current = editQueueRef.current.catch(() => undefined).then(() => {
-        if (sessionIdRef.current === sessionId) return client.editSession({ session_id: sessionId, glosses: [] });
+        if (sessionIdRef.current === sessionId) return client.editSession({ session_id: sessionId, glosses: [], ...(resolved.length ? { resolved_camera_event_ids: resolved } : {}) });
       }).catch(() => undefined);
     }
   }, [revokeAudioUrl, activeMode, client, sessionId]);
@@ -567,7 +586,11 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
 
   // Forward Turn: Request Draft
   const handleRequestDraft = useCallback(async () => {
-    if (buffer.tokens.length === 0) return;
+    if (bufferRef.current.tokens.length === 0) return;
+    if (bufferRef.current.tokens.some((token) => token.uncertain)) {
+      setStudentError({ message: "Unverified camera signs remain.", recovery: "Confirm, replace or remove each flagged sign before drafting." });
+      return;
+    }
     if (activeMode === "offline_demo" || activeMode === "unreachable") {
       setStudentError({
         message: "Live/mock drafting is unavailable in the current mode.",
@@ -592,7 +615,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     try {
       const sync = editQueueRef.current.catch(() => undefined).then(() => {
         if (requestSeq !== draftSeqRef.current || sessionIdRef.current !== sessionId) return null;
-        return client.editSession({ session_id: sessionId, glosses, target_lang: buffer.targetLang });
+        const resolved = resolvedCameraEventIds(bufferRef.current);
+        return client.editSession({ session_id: sessionId, glosses, target_lang: buffer.targetLang, ...(resolved.length ? { resolved_camera_event_ids: resolved } : {}) });
       });
       editQueueRef.current = sync.catch(() => undefined);
       const synced = await sync;
@@ -707,6 +731,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   // Saving a meaning review produces a fresh, server-validated draft ID.
   // No speech request is triggered by this action.
   const handleSaveMeaning = useCallback(async () => {
+    if (bufferRef.current.tokens.some((token) => token.uncertain)) return;
     if (!draft || draftStale || draftLoading || !meaningConfirmed || !sourceEdit.trim() || !overrideText.trim() ||
         draft.glosses.some((gloss) => gloss.trim().toUpperCase() === "UNKNOWN")) return;
     const requestSeq = ++draftSeqRef.current;
@@ -740,6 +765,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
 
   // Explicit Confirm & Speak
   const handleConfirmAndSpeak = useCallback(async () => {
+    if (bufferRef.current.tokens.some((token) => token.uncertain)) return;
     if (!draft || draftStale || draftLoading || speakLoading || needsMeaningReview ||
         draft.glosses.some((gloss) => gloss.trim().toUpperCase() === "UNKNOWN")) return;
     const textToSpeak = draft.translated_text;
@@ -819,6 +845,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   ]);
 
   const handleReplay = useCallback(() => {
+    if (bufferRef.current.tokens.some((token) => token.uncertain)) return;
     if (audioUrl && !needsMeaningReview && !draftStale && !draftLoading) {
       void playAudioUrl(audioUrl);
     }
@@ -1194,6 +1221,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
             onUndo={handleUndo}
             onRemoveAt={handleRemoveAt}
             onReplaceAt={handleReplaceAt}
+            onConfirmToken={handleConfirmToken}
             onMove={handleMove}
             onClearAll={handleClearAll}
             onTargetLangChange={handleTargetLangChange}

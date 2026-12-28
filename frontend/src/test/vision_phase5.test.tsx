@@ -227,4 +227,53 @@ describe("Phase 5 live WS /vision integration", () => {
     expect(screen.getByText(/Selected Message Tokens \(1\)/i)).toBeInTheDocument();
     expect(within(screen.getByRole("list", { name: /Current token sequence/i })).getByText("NEED")).toBeInTheDocument();
   });
+
+  it("warns users to verify uncertain borderline camera tokens without auto-speaking", async () => {
+    const user = userEvent.setup();
+    const client = makeClient();
+    render(<App apiClient={client} />);
+
+    const startBtn = await screen.findByRole("button", { name: /Start Local Camera/i });
+    await waitFor(() => expect(startBtn).not.toBeDisabled());
+    await user.click(startBtn);
+
+    const ws = FakeWebSocket.instances[0];
+    act(() => {
+      ws.emit({
+        event: "status",
+        camera_active: true,
+        camera_recognition_available: true,
+        recognizable_labels: ["HELP", "NEED"],
+      });
+      ws.emit({
+        event: "accepted",
+        event_id: "cam-evt-uncertain",
+        state: "Accepted",
+        label: "HELP",
+        source: "camera",
+        confidence: 0.5,
+        margin: 0.08,
+        uncertain: true,
+      });
+    });
+
+    expect(
+      await screen.findByText(/Added uncertain camera token: HELP — verify or replace before drafting\./i),
+    ).toBeInTheDocument();
+    const draftButton = screen.getByRole("button", { name: /Review & Draft/i });
+    expect(draftButton).toBeDisabled();
+    await user.keyboard("{Alt>}d{/Alt}");
+    expect(client.createDraft).not.toHaveBeenCalled();
+    act(() => ws.emit({ event: "released", state: "Idle" }));
+    expect(screen.getByRole("button", { name: /Confirm camera sign HELP/i })).toBeInTheDocument();
+    expect(draftButton).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: /Confirm camera sign HELP/i }));
+    expect(draftButton).not.toBeDisabled();
+    await user.click(draftButton);
+    await waitFor(() => expect(client.createDraft).toHaveBeenCalledTimes(1));
+    expect(client.editSession).toHaveBeenCalledWith(expect.objectContaining({
+      resolved_camera_event_ids: ["cam-evt-uncertain"],
+    }));
+    expect(client.speakDraft).not.toHaveBeenCalled();
+  });
 });

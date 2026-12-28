@@ -25,6 +25,7 @@ from src.vision.extractor import process_camera_frame
 from src.vision.features import (
     WINDOW_STEPS,
     RawFrameLandmarks,
+    frame_validity,
     extract_window_features,
 )
 
@@ -59,6 +60,7 @@ class LiveVisionStats:
     windows_inferred: int = 0
     accepted_events: int = 0
     rejected_events: int = 0
+    tracking_gap_frames: int = 0
     measured_fps: float = 0.0
     last_inference_ms: float = 0.0
     camera_opened: bool = False
@@ -84,6 +86,7 @@ class LiveVisionStats:
             "windows_inferred": self.windows_inferred,
             "accepted_events": self.accepted_events,
             "rejected_events": self.rejected_events,
+            "tracking_gap_frames": self.tracking_gap_frames,
             "measured_fps": round(self.measured_fps, 2),
             "last_inference_ms": self.last_inference_ms,
             "median_inference_ms": median_ms,
@@ -210,6 +213,7 @@ def decision_event_to_payload(
     stats: LiveVisionStats,
     valid_frame_ratio: float | None = None,
     validity: dict[str, bool] | None = None,
+    uncertain: bool = False,
 ) -> dict[str, Any]:
     """Serialize a `DecisionEvent` into the `WS /vision` JSON message contract."""
     payload: dict[str, Any] = {
@@ -233,6 +237,8 @@ def decision_event_to_payload(
         payload["valid_frame_ratio"] = round(valid_frame_ratio, 3)
     if validity is not None:
         payload["validity"] = validity
+    if uncertain:
+        payload["uncertain"] = True
     return payload
 
 
@@ -276,6 +282,10 @@ class LiveVisionRunner:
         )
         self.stats = LiveVisionStats()
         self._landmark_window: collections.deque[RawFrameLandmarks] = collections.deque(maxlen=max(60, WINDOW_STEPS * 2))
+        self._consecutive_missing_hands: int = 0
+        self._last_gap_notice_s = -1e9
+        self._state_lock = threading.RLock()
+        self._reset_generation = 0
         self._latest_lock = threading.Lock()
         self._release_lock = threading.Lock()
         self._latest_frame: Optional[tuple[Any, float]] = None
@@ -291,9 +301,31 @@ class LiveVisionRunner:
         if self._on_event is not None:
             self._on_event(payload)
 
+    def reset(self) -> None:
+        """Clear sliding landmark buffer, missing-hand streak, and decision state."""
+        with self._state_lock:
+            self._reset_generation += 1
+            with self._latest_lock:
+                self._latest_frame = None
+            self._landmark_window.clear()
+            self._consecutive_missing_hands = 0
+            self._last_gap_notice_s = -1e9
+            self.engine.reset()
+
+    @property
+    def reset_generation(self) -> int:
+        with self._state_lock:
+            return self._reset_generation
+
     def process_landmarks(
         self,
         landmarks: RawFrameLandmarks,
+    ) -> tuple[dict[str, Any], DecisionEvent]:
+        with self._state_lock:
+            return self._process_landmarks(landmarks)
+
+    def _process_landmarks(
+        self, landmarks: RawFrameLandmarks,
     ) -> tuple[dict[str, Any], DecisionEvent]:
         """Feed one extracted `RawFrameLandmarks` snapshot through the sliding window & decision gate.
 
@@ -303,20 +335,47 @@ class LiveVisionRunner:
         t_start = self._clock()
         self._landmark_window.append(landmarks)
 
-        # Trim older frames outside `window_duration_s` (keep at least WINDOW_STEPS frames if short).
+        # Track raw frame validity directly so UI badges and hand-exit abstention
+        # reflect the actual current frame rather than a stale resampled slot.
+        raw_left_ok, raw_right_ok, raw_torso_ok = frame_validity(landmarks)
+        validity = {
+            "left_hand": raw_left_ok,
+            "right_hand": raw_right_ok,
+            "torso": raw_torso_ok,
+        }
+        if raw_left_ok or raw_right_ok:
+            self._consecutive_missing_hands = 0
+        else:
+            self._consecutive_missing_hands += 1
+
+        # Trim stale frames strictly by `window_duration_s` (keep at least the newest frame),
+        # so low live FPS never stretches the window across several seconds of old motion.
         cutoff = landmarks.timestamp_s - self.config.window_duration_s
-        while len(self._landmark_window) > WINDOW_STEPS and self._landmark_window[0].timestamp_s < cutoff:
+        while len(self._landmark_window) > 1 and self._landmark_window[0].timestamp_s < cutoff:
             self._landmark_window.popleft()
+
+        # Any invalid current hand evidence blocks new acceptance. Only sustained
+        # absence counts toward releasing an already accepted sign.
+        if self._consecutive_missing_hands:
+            if self._consecutive_missing_hands >= 3:
+                self._landmark_window.clear()
+            ev = self.engine.tracking_gap(landmarks.timestamp_s, sustained=self._consecutive_missing_hands >= 3)
+            self.stats.tracking_gap_frames += 1
+            infer_ms = (self._clock() - t_start) * 1000.0
+            self.stats.record_inference_ms(infer_ms)
+            payload = decision_event_to_payload(
+                ev,
+                session_id=self.session_id,
+                top_candidates=[],
+                stats=self.stats,
+                validity=validity,
+            )
+            payload["reason"] = (f"hands_not_visible ({self._consecutive_missing_hands} consecutive frames)"
+                                 if self._consecutive_missing_hands >= 3 else "tracking_gap")
+            return payload, ev
 
         window_frames = list(self._landmark_window)
         extraction = extract_window_features(window_frames)
-        last_mask = extraction.validity_mask[-1] if extraction.validity_mask.shape[0] > 0 else [0.0, 0.0, 0.0]
-        validity = {
-            "left_hand": bool(float(last_mask[0]) > 0.5),
-            "right_hand": bool(float(last_mask[1]) > 0.5),
-            "torso": bool(float(last_mask[2]) > 0.5),
-        }
-
         if not extraction.accepted:
             ev = self.engine.update(landmarks.timestamp_s, {})
             self.stats.rejected_events += 1
@@ -347,6 +406,10 @@ class LiveVisionRunner:
         elif ev.event_type == "unknown":
             self.stats.rejected_events += 1
 
+        # Flag borderline accepted tokens (e.g. permissive 0.45/0.05 bundle floor) for extra review.
+        is_uncertain = ev.event_type == "accepted" and (
+            ev.label in {"YES", "NO"} or ev.confidence < 0.65 or ev.margin < 0.15
+        )
         infer_ms = (self._clock() - t_start) * 1000.0
         self.stats.record_inference_ms(infer_ms)
         payload = decision_event_to_payload(
@@ -356,6 +419,7 @@ class LiveVisionRunner:
             stats=self.stats,
             valid_frame_ratio=extraction.valid_frame_ratio,
             validity=validity,
+            uncertain=is_uncertain,
         )
         return payload, ev
 
@@ -427,6 +491,7 @@ class LiveVisionRunner:
         failures = 0
         t0 = self.stats.started_at_s or self._clock()
         while not self._stop_event.is_set():
+            generation = self.reset_generation
             try:
                 ok, frame = self._cap.read()
             except Exception as exc:
@@ -459,10 +524,13 @@ class LiveVisionRunner:
             if elapsed > 0.05:
                 self.stats.measured_fps = self.stats.frames_captured / elapsed
 
-            with self._latest_lock:
-                if self._latest_frame is not None:
-                    self.stats.frames_dropped_stale += 1
-                self._latest_frame = (frame, elapsed)
+            with self._state_lock:
+                if generation != self._reset_generation:
+                    continue
+                with self._latest_lock:
+                    if self._latest_frame is not None:
+                        self.stats.frames_dropped_stale += 1
+                    self._latest_frame = (frame, elapsed)
 
             # Optional throttled loopback preview (NEVER sent off-device).
             if self.config.send_preview and self.config.preview_fps > 0:
@@ -483,6 +551,7 @@ class LiveVisionRunner:
                                 "mime_type": "image/jpeg",
                                 "image_base64": b64,
                                 "timestamp_s": round(elapsed, 3),
+                                "reset_generation": generation,
                                 "stats": self.stats.to_dict(),
                             }
                         )
@@ -491,10 +560,12 @@ class LiveVisionRunner:
         min_interval = 1.0 / max(1.0, self.config.target_inference_hz)
         while not self._stop_event.is_set():
             item: Optional[tuple[Any, float]] = None
-            with self._latest_lock:
-                if self._latest_frame is not None:
-                    item = self._latest_frame
-                    self._latest_frame = None
+            with self._state_lock:
+                generation = self._reset_generation
+                with self._latest_lock:
+                    if self._latest_frame is not None:
+                        item = self._latest_frame
+                        self._latest_frame = None
 
             if item is None:
                 time.sleep(0.005)
@@ -504,20 +575,38 @@ class LiveVisionRunner:
             loop_start = self._clock()
             try:
                 landmarks = process_camera_frame(self._extractor, frame, elapsed)
-                payload, ev = self.process_landmarks(landmarks)
-                if ev.event_type != "none" or (self.stats.windows_inferred % 5 == 0):
-                    self._emit(payload)
+                with self._state_lock:
+                    if generation != self._reset_generation:
+                        continue
+                    payload, ev = self._process_landmarks(landmarks)
+                    payload["reset_generation"] = generation
+                    if self._consecutive_missing_hands:
+                        # Publish gap status at transitions or bounded cadence,
+                        # not as a classifier rejection on every dropped frame.
+                        emit = (ev.event_type in {"released", "suggest_review"}
+                                or self._consecutive_missing_hands == 3
+                                or landmarks.timestamp_s - self._last_gap_notice_s >= 0.5)
+                        if emit:
+                            self._last_gap_notice_s = landmarks.timestamp_s
+                    else:
+                        emit = ev.event_type != "none" or self.stats.windows_inferred % 5 == 0
+                    if emit:
+                        self._emit(payload)
             except Exception as exc:
-                self.stats.last_error = str(exc)
-                self._emit(
-                    {
-                        "event": "error",
-                        "session_id": self.session_id,
-                        "reason": f"Vision inference error ({type(exc).__name__}). Manual selection remains active.",
-                        "fallback": "manual_selection",
-                    }
-                )
-                self._stop_event.set()
+                with self._state_lock:
+                    if generation != self._reset_generation:
+                        continue
+                    self.stats.last_error = str(exc)
+                    self._emit(
+                        {
+                            "event": "error",
+                            "session_id": self.session_id,
+                            "reason": f"Vision inference error ({type(exc).__name__}). Manual selection remains active.",
+                            "fallback": "manual_selection",
+                            "reset_generation": generation,
+                        }
+                    )
+                    self._stop_event.set()
                 break
 
             spent = self._clock() - loop_start

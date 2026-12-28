@@ -98,7 +98,7 @@ ALLOWED_AUDIO_MIME_TYPES = (
     "audio/wave",
 )
 
-PROMPT_VERSION = "draft-v1.1"
+PROMPT_VERSION = "draft-v1.2"
 CONCEPT_PROMPT_VERSION = "concepts-v1.0"
 
 

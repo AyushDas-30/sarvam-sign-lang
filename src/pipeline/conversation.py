@@ -110,6 +110,7 @@ class ConversationPipeline:
                     "Draft request is stale because tokens or language changed.",
                     recovery_action="Request a fresh draft for the current tokens.",
                 )
+            self._require_camera_review(state)
 
             state.buffer.set_target_lang(lang)
             state.buffer.replace_all(glosses, source="manual")
@@ -164,7 +165,7 @@ class ConversationPipeline:
             warnings = list(dict.fromkeys([*warnings, *check_meaning(
                 active_glosses, source_sentence, translated_text, lang,
                 mock=self.settings.active_mode == "mock",
-            ), *generated_advisories(source_sentence, translated_text, lang)]))
+            ), *generated_advisories(source_sentence, translated_text, lang, glosses=active_glosses)]))
             # Build cache entry; publish only if session is still current.
             entry = {
                 "source_sentence": source_sentence,
@@ -294,6 +295,7 @@ class ConversationPipeline:
         session_id: str,
         glosses: list[str] | None = None,
         target_lang: str | None = None,
+        resolved_camera_event_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Edit tokens or language on a session, bumping revision and invalidating drafts."""
         state = self.sessions.get_or_create(session_id)
@@ -304,13 +306,28 @@ class ConversationPipeline:
                 state.buffer.set_target_lang(target_lang.strip())
             if glosses is not None:
                 state.buffer.replace_all(glosses, source="manual")
+            if resolved_camera_event_ids:
+                resolved = state.pending_camera_event_ids.intersection(resolved_camera_event_ids)
+                if resolved:
+                    state.pending_camera_event_ids.difference_update(resolved)
+                    # A confirmation changes review state even if the glosses are identical.
+                    state.buffer.revision += 1
             state.invalidate_drafts()
             return {
                 "session_id": state.session_id,
                 "revision": state.buffer.revision,
                 "glosses": state.buffer.gloss_list(),
                 "target_lang": state.buffer.target_lang,
+                "pending_camera_event_ids": sorted(state.pending_camera_event_ids),
             }
+
+    @staticmethod
+    def _require_camera_review(state: Any) -> None:
+        if state.pending_camera_event_ids:
+            raise ConfirmationRequiredError(
+                "Unverified camera signs remain in this session.", code="camera_review_required",
+                recovery_action="Confirm, replace or remove each flagged camera event, or close the session and start again.",
+            )
 
     def speak_confirmed_draft(
         self,
@@ -353,6 +370,7 @@ class ConversationPipeline:
                     "Draft revision is outdated; speech playback was blocked.",
                     recovery_action="Draft changed after review. Confirm the latest draft before speaking.",
                 )
+            self._require_camera_review(state)
             if any(gloss.strip().upper() == "UNKNOWN" for gloss in record.glosses):
                 raise UnsupportedOptionError(
                     "Unknown sign must be corrected before speaking.",
@@ -463,6 +481,7 @@ class ConversationPipeline:
         event_id: str,
         label: str,
         allow_create: bool = True,
+        uncertain: bool = False,
     ) -> dict[str, Any]:
         """Append a deduplicated camera token into the unified session buffer."""
         state = self.sessions.get_or_create(session_id) if allow_create else self.sessions.get(session_id)
@@ -473,6 +492,8 @@ class ConversationPipeline:
                 return {"session_id": session_id, "appended": False, "glosses": []}
             appended = len(state.buffer.tokens) < 50 and state.buffer.append(label, event_id=event_id, source="camera")
             if appended:
+                if uncertain or label.strip().upper() in {"YES", "NO"}:
+                    state.pending_camera_event_ids.add(event_id)
                 state.invalidate_drafts()
             return {
                 "session_id": state.session_id,

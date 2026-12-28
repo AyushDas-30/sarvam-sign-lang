@@ -60,6 +60,8 @@ class GestureDecisionEngine:
         self._neutral_since_s: Optional[float] = None
         self._idle_since_s: Optional[float] = None
         self._review_suggested: bool = False
+        self._tracking_gap_since_s: Optional[float] = None
+        self._last_update_s: Optional[float] = None
         self.has_tokens: bool = False
         self.accepted_count: int = 0
         self.rejected_count: int = 0
@@ -72,6 +74,8 @@ class GestureDecisionEngine:
         self._neutral_since_s = None
         self._idle_since_s = None
         self._review_suggested = False
+        self._tracking_gap_since_s = None
+        self._last_update_s = None
 
     def _classify_frame(self, probs: dict[str, float]) -> tuple[Optional[str], float, float, str]:
         if not probs:
@@ -89,9 +93,35 @@ class GestureDecisionEngine:
             return None, top_score, margin, "ambiguous_margin"
         return top_label, top_score, margin, "valid"
 
-    def update(self, timestamp_s: float, probs: dict[str, float]) -> DecisionEvent:
+    def tracking_gap(self, timestamp_s: float, *, sustained: bool = False) -> DecisionEvent:
+        """Pause a candidate; never accept on missing evidence or count it as classifier rejection."""
+        if self._tracking_gap_since_s is None:
+            self._tracking_gap_since_s = self._last_update_s if self._last_update_s is not None else timestamp_s
+        if self.state == "Accepted" and self._neutral_since_s is None:
+            self._neutral_since_s = timestamp_s
+        if sustained:
+            # Sustained loss can release a held gesture and clears a pending candidate.
+            # Preserve the first missing timestamp for neutral timing.
+            event = self.update(timestamp_s, {}, count_rejection=False)
+            if event.event_type in {"released", "suggest_review"}:
+                return event
+        return DecisionEvent("none", self.state, timestamp_s, reason="tracking_gap")
+
+    def update(self, timestamp_s: float, probs: dict[str, float], *, count_rejection: bool = True) -> DecisionEvent:
         """Advance decision state for one prediction timestamp."""
         label, conf, margin, status = self._classify_frame(probs)
+        if self._tracking_gap_since_s is not None:
+            gap = max(0.0, timestamp_s - self._tracking_gap_since_s)
+            if self._candidate_since_s is not None:
+                # Exclude all elapsed time between last observed evidence and
+                # resumption; at low FPS a long gap restarts stabilization.
+                if gap <= 0.35 and label == self._candidate_label:
+                    self._candidate_since_s += gap
+                else:
+                    self._candidate_label = None
+                    self._candidate_since_s = None
+            self._tracking_gap_since_s = None
+        self._last_update_s = timestamp_s
 
         if self.state == "Accepted":
             if label is None:
@@ -134,7 +164,8 @@ class GestureDecisionEngine:
 
         # Idle or Candidate (or Review returning to signing)
         if label is None:
-            self.rejected_count += 1
+            if count_rejection:
+                self.rejected_count += 1
             was_candidate = self.state == "Candidate"
             self._candidate_label = None
             self._candidate_since_s = None

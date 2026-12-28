@@ -38,6 +38,7 @@ class DraftRecord:
 class SessionState:
     session_id: str
     buffer: TokenBuffer
+    pending_camera_event_ids: set[str] = field(default_factory=set)
     cache: SessionCache = field(default_factory=SessionCache)
     drafts: dict[str, DraftRecord] = field(default_factory=dict)
     latest_draft_id: str | None = None
@@ -81,6 +82,7 @@ class SessionState:
             self.latest_draft_id = None
             self.last_caption = None
             self.buffer.clear()
+            self.pending_camera_event_ids.clear()
             self.cache.clear()
         return {
             "session_id": self.session_id,

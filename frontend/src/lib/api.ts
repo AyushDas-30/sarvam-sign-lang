@@ -123,7 +123,7 @@ export function createApiClient(baseUrl: string = DEFAULT_API_BASE) {
     },
 
     editSession(
-      params: { session_id: string; glosses?: string[]; target_lang?: string },
+      params: { session_id: string; glosses?: string[]; target_lang?: string; resolved_camera_event_ids?: string[] },
       signal?: AbortSignal,
     ) {
       return requestJson<SessionEditResponse>(`${root}/session/edit`, {

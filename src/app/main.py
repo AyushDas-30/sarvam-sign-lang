@@ -33,6 +33,7 @@ class SessionEditRequest(BaseModel):
     session_id: str = Field(min_length=1, max_length=128)
     glosses: Optional[list[str]] = Field(default=None, max_length=50)
     target_lang: Optional[str] = None
+    resolved_camera_event_ids: list[str] = Field(default_factory=list, max_length=5000)
 
 
 class DraftReviewRequest(BaseModel):
@@ -153,6 +154,7 @@ def create_app(
             session_id=req.session_id,
             glosses=req.glosses,
             target_lang=req.target_lang,
+            resolved_camera_event_ids=req.resolved_camera_event_ids,
         )
 
     @app.post("/draft")
@@ -277,6 +279,8 @@ def create_app(
                 nonlocal preview, overflow
                 if generation != camera_generation or payload.get("session_id") != active_session_id or vision_manager.get(active_session_id) is not active_runner:
                     return
+                if "reset_generation" in payload and payload["reset_generation"] != getattr(active_runner, "reset_generation", None):
+                    return
                 event = payload.get("event")
                 if event == "accepted" and payload.get("event_id") and payload.get("label"):
                     if outbound_queue.full():
@@ -285,6 +289,7 @@ def create_app(
                         update = pipeline.record_camera_event(
                             session_id=str(payload["session_id"]), event_id=str(payload["event_id"]),
                             label=str(payload["label"]), allow_create=False,
+                            uncertain=bool(payload.get("uncertain")),
                         )
                         if update["appended"]:
                             outbound_queue.put_nowait(payload)
@@ -305,16 +310,17 @@ def create_app(
             while True:
                 await wake.wait()
                 wake.clear()
-                while not outbound_queue.empty():
-                    await _safe_send(outbound_queue.get_nowait())
-                if overflow:
-                    overflow = False
-                    await _safe_send({"event": "error", "reason": "Camera token buffer full. Review the existing tokens and reconnect.", "fallback": "manual_selection"})
-                    await ws.close(code=1013)
-                    return
-                if preview is not None:
-                    msg, preview = preview, None
-                    await _safe_send(msg)
+                async with send_lock:
+                    while not outbound_queue.empty():
+                        await ws.send_json(outbound_queue.get_nowait())
+                    if overflow:
+                        overflow = False
+                        await ws.send_json({"event": "error", "reason": "Camera token buffer full. Review the existing tokens and reconnect.", "fallback": "manual_selection"})
+                        await ws.close(code=1013)
+                        return
+                    if preview is not None:
+                        msg, preview = preview, None
+                        await ws.send_json(msg)
 
         caps = pipeline.get_capabilities()
         sender_task = asyncio.create_task(_drain_outbound())
@@ -344,18 +350,28 @@ def create_app(
                             active_runner = None
                     else:
                         stopped = {"event": "stopped", "camera_active": False, "devices_released": True}
-                    while not outbound_queue.empty():
-                        await _safe_send(outbound_queue.get_nowait())
-                    await _safe_send(stopped)
-                    preview = None
+                    async with send_lock:
+                        while not outbound_queue.empty():
+                            await ws.send_json(outbound_queue.get_nowait())
+                        preview = None
+                        await ws.send_json(stopped)
                     continue
 
                 if action == "reset":
                     if active_session_id is not None:
                         runner = vision_manager.get(active_session_id)
                         if runner is not None:
-                            runner.engine.reset()
-                    await _safe_send({"event": "reset_ok", "session_id": active_session_id})
+                            if hasattr(runner, "reset"):
+                                runner.reset()
+                            else:
+                                runner.engine.reset()
+                    # Accepted tokens already recorded before reset are retained; send
+                    # them before the acknowledgment rather than after it.
+                    async with send_lock:
+                        preview = None
+                        while not outbound_queue.empty():
+                            await ws.send_json(outbound_queue.get_nowait())
+                        await ws.send_json({"event": "reset_ok", "session_id": active_session_id})
                     continue
 
                 if action == "ping":

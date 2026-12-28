@@ -12,6 +12,7 @@ from sklearn.metrics import confusion_matrix, f1_score, precision_recall_fscore_
 from src.ml.bundle import DEFAULT_BACKGROUND_LABEL
 from src.vision.features import (
     ELBOW_REL_SLICE,
+    INTER_WRIST_SLICE,
     LEFT_HAND_SLICE,
     RIGHT_HAND_SLICE,
     TOTAL_FEATURE_DIM,
@@ -51,18 +52,45 @@ def augment_training_window(
         raise ValueError(f"Expected ({WINDOW_STEPS}, {TOTAL_FEATURE_DIM}), got {arr.shape}")
 
     # Modest speed jitter via gentle time-warp resampling around [0, 1].
+    # Interpolate each group using ONLY valid observations (matching src/vision/features.py)
+    # so single dropped frames never pull valid coordinates toward zero.
     rate = float(rng.uniform(1.0 - speed_jitter, 1.0 + speed_jitter))
     t_src = np.linspace(0.0, 1.0, WINDOW_STEPS)
-    t_dst = np.clip((t_src - 0.5) * rate + 0.5, 0.0, 1.0)
+    unclipped = (t_src - 0.5) * rate + 0.5
+    t_dst = np.clip(unclipped, 0.0, 1.0)
     warped = np.zeros_like(arr)
-    for col in range(139):
-        warped[:, col] = np.interp(t_dst, t_src, arr[:, col]).astype(np.float32)
     nearest = np.clip(np.round(t_dst * (WINDOW_STEPS - 1)).astype(int), 0, WINDOW_STEPS - 1)
     warped[:, VALIDITY_SLICE] = arr[nearest, VALIDITY_SLICE]
+
+    def _interp_valid(col_slice: slice, valid_col: int) -> None:
+        valid_mask = arr[:, valid_col] > 0.5
+        if not np.any(valid_mask):
+            warped[:, col_slice] = 0.0
+            return
+        v_times = t_src[valid_mask]
+        v_vals = arr[valid_mask, col_slice]
+        for c in range(v_vals.shape[1]):
+            if len(v_times) == 1:
+                warped[:, col_slice.start + c] = v_vals[0, c]
+            else:
+                warped[:, col_slice.start + c] = np.interp(t_dst, v_times, v_vals[:, c]).astype(np.float32)
+
+    _interp_valid(LEFT_HAND_SLICE, 139)
+    _interp_valid(RIGHT_HAND_SLICE, 140)
+    _interp_valid(WRIST_REL_SLICE, 141)
+    _interp_valid(ELBOW_REL_SLICE, 141)
+    _interp_valid(VELOCITY_SLICE, 141)
+    _interp_valid(INTER_WRIST_SLICE, 141)
+
+    # Chain rule: time-warping by `rate` scales wrist XY velocity magnitude by `rate`.
+    warped[:, VELOCITY_SLICE] *= np.float32(rate)
 
     # Modest Gaussian coordinate noise on continuous features only.
     noise = rng.normal(0.0, noise_std, size=(WINDOW_STEPS, 139)).astype(np.float32)
     warped[:, :139] += noise
+    # A clipped sampling position is stationary; do not invent velocity there,
+    # including through the noise perturbation.
+    warped[(unclipped < 0.0) | (unclipped > 1.0), VELOCITY_SLICE] = 0.0
     return _apply_zero_masks(warped)
 
 
@@ -196,6 +224,16 @@ def tune_rejection_thresholds(
             if combined > best_score:
                 best_score = combined
                 best_thresh = cand
+                bg_count = sum(1 for t in y_true_eff if t == "UNKNOWN")
+                tune_warnings: list[str] = []
+                if has_bg and bg_count < 5:
+                    tune_warnings.append(
+                        f"Validation has only {bg_count} background sample(s); threshold may over-accept unseen noise."
+                    )
+                if conf == conf_grid[0] or margin == margin_grid[0]:
+                    tune_warnings.append(
+                        "Selected threshold sits at the permissive grid floor; verify false activations on live webcam."
+                    )
                 best_stats = {
                     "tuned": True,
                     "objective_score": round(combined, 4),
@@ -203,6 +241,7 @@ def tune_rejection_thresholds(
                     "unknown_rejection_rate": round(unk_rej, 4) if has_bg else None,
                     "min_confidence": conf,
                     "min_margin": margin,
+                    "warnings": tune_warnings,
                 }
 
     return best_thresh, best_stats

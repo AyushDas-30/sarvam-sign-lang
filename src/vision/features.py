@@ -133,6 +133,20 @@ def _normalize_hand(hand_px: Optional[np.ndarray], min_palm_scale: float = MIN_P
     return rel.reshape(HAND_DIM).astype(np.float32), 1.0
 
 
+def frame_validity(frame: RawFrameLandmarks) -> tuple[bool, bool, bool]:
+    """Check current-frame geometry without computing pose/velocity features."""
+    left_px = _to_pixel_coords(frame.left_hand, frame.frame_width, frame.frame_height, frame.mirrored)
+    right_px = _to_pixel_coords(frame.right_hand, frame.frame_width, frame.frame_height, frame.mirrored)
+    pose_px = _to_pixel_coords(frame.pose, frame.frame_width, frame.frame_height, frame.mirrored)
+    _, left_valid = _normalize_hand(left_px)
+    _, right_valid = _normalize_hand(right_px)
+    torso_valid = False
+    if pose_px is not None and pose_px.shape[0] > POSE_RIGHT_WRIST:
+        width = float(np.linalg.norm(pose_px[POSE_LEFT_SHOULDER, :2] - pose_px[POSE_RIGHT_SHOULDER, :2]))
+        torso_valid = bool(np.isfinite(width) and width >= MIN_SHOULDER_WIDTH_PX)
+    return bool(left_valid), bool(right_valid), torso_valid
+
+
 def extract_frame_features(
     frame: RawFrameLandmarks,
     state: WristTrackingState,

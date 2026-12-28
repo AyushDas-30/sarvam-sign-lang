@@ -19,7 +19,7 @@ export function createInitialBuffer(defaultTargetLang = "od-IN"): ClientBufferSt
 export function appendToken(
   state: ClientBufferState,
   gloss: string,
-  options: { eventId?: string; source?: "manual" | "camera" } = {},
+  options: { eventId?: string; source?: "manual" | "camera"; uncertain?: boolean } = {},
 ): ClientBufferState {
   const cleaned = gloss.trim();
   if (!cleaned || state.tokens.length >= 50) return state;
@@ -32,6 +32,7 @@ export function appendToken(
   const nextRev = state.revision + 1;
   const eventId = options.eventId ?? `${source}-${nextRev}-${state.tokens.length + 1}-${Date.now()}`;
   const token: TokenItem = { event_id: eventId, gloss: cleaned, source };
+  if (source === "camera" && options.uncertain) token.uncertain = true;
   return {
     ...state,
     tokens: [...state.tokens, token],
@@ -58,13 +59,29 @@ export function replaceTokenAt(
   if (index < 0 || index >= state.tokens.length || !cleaned) return state;
   if (state.tokens[index].gloss === cleaned) return state;
   const nextTokens = state.tokens.map((item, i) =>
-    i === index ? { ...item, gloss: cleaned, source: "manual" as const } : item,
+    i === index ? { ...item, gloss: cleaned, source: "manual" as const, uncertain: false } : item,
   );
   return {
     ...state,
     tokens: nextTokens,
     revision: state.revision + 1,
   };
+}
+
+export function confirmToken(state: ClientBufferState, eventId: string): ClientBufferState {
+  if (!state.tokens.some((item) => item.event_id === eventId && item.uncertain)) return state;
+  return {
+    ...state,
+    tokens: state.tokens.map((item) => item.event_id === eventId ? { ...item, uncertain: false } : item),
+    revision: state.revision + 1,
+  };
+}
+
+// Only event IDs actually delivered to this browser and explicitly resolved
+// (confirmed, replaced, or removed) may clear pending server review state.
+export function resolvedCameraEventIds(state: ClientBufferState): string[] {
+  const pending = new Set(state.tokens.filter((token) => token.uncertain).map((token) => token.event_id));
+  return state.seenEventIds.filter((id) => !pending.has(id));
 }
 
 export function moveToken(

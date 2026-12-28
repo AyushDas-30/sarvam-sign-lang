@@ -64,6 +64,7 @@ interface StudentPanelProps {
   onUndo: () => void;
   onRemoveAt: (index: number) => void;
   onReplaceAt: (index: number, nextGloss: string) => void;
+  onConfirmToken: (eventId: string) => void;
   onMove: (from: number, to: number) => void;
   onClearAll: () => void;
   onTargetLangChange: (lang: string) => void;
@@ -120,6 +121,7 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
   onUndo,
   onRemoveAt,
   onReplaceAt,
+  onConfirmToken,
   onMove,
   onClearAll,
   onTargetLangChange,
@@ -208,6 +210,7 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
 
   const canDraft =
     tokens.length > 0 &&
+    !tokens.some((token) => token.uncertain) &&
     !draftLoading &&
     activeMode !== "offline_demo" &&
     activeMode !== "unreachable";
@@ -215,6 +218,7 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
   const containsUnknown = draft?.glosses.some((gloss) => gloss.trim().toUpperCase() === "UNKNOWN") ?? false;
   const canSpeak =
     Boolean(draft) &&
+    !tokens.some((token) => token.uncertain) &&
     !containsUnknown &&
     !needsMeaningReview &&
     !draftStale &&
@@ -597,6 +601,14 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
                   ) : (
                     <>
                       <span className="token-gloss-label">{tok.gloss}</span>
+                      {tok.uncertain && (
+                        <>
+                          <span className="pill pill-offline">Verify sign</span>
+                          <button type="button" className="token-action-btn" aria-label={`Confirm camera sign ${tok.gloss}`} onClick={() => onConfirmToken(tok.event_id)}>
+                            Confirm sign
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         className="token-action-btn"
@@ -658,6 +670,7 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
       </div>
 
       {/* Main Student Actions */}
+      {tokens.some((token) => token.uncertain) && <p role="status" className="muted-note">Confirm, replace or remove each unverified camera sign before drafting.</p>}
       <div className="btn-row">
         <button
           type="button"

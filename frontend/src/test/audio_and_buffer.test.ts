@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   appendToken,
   clearTokens,
+  confirmToken,
   createInitialBuffer,
   moveToken,
   removeTokenAt,
@@ -18,6 +19,20 @@ import {
 } from "../lib/audio";
 
 describe("Token buffer helpers", () => {
+  it("keeps uncertainty with the token through language and order changes until explicitly resolved", () => {
+    let state = appendToken(createInitialBuffer(), "YES", { eventId: "yes-1", source: "camera", uncertain: true });
+    state = appendToken(state, "NO", { eventId: "no-1", source: "camera", uncertain: true });
+    state = setBufferTargetLang(moveToken(state, 0, 1), "hi-IN");
+    expect(state.tokens.every((token) => token.uncertain)).toBe(true);
+    state = confirmToken(state, "yes-1");
+    expect(state.tokens[0].uncertain).toBe(true);
+    expect(state.tokens[1].uncertain).toBe(false);
+    expect(state.tokens[1].source).toBe("camera");
+    state = replaceTokenAt(state, 0, "HELP");
+    expect(state.tokens.some((token) => token.uncertain)).toBe(false);
+    expect(state.tokens[0].source).toBe("manual");
+  });
+
   it("deduplicates event IDs and bumps revision on every edit", () => {
     let state = createInitialBuffer("od-IN");
     expect(state.revision).toBe(0);

@@ -92,7 +92,7 @@ def _has_negation_text(text: str) -> bool:
     if "do not" in lower or "don't" in lower or "cannot" in lower or "can't" in lower:
         return True
     words = set(re.findall(r"[a-z']+", lower))
-    return bool(words & {"no", "not", "never", "none"})
+    return bool(words & {"no", "not", "never", "none", "neither", "nor"})
 
 
 def validate_input_glosses(glosses: list[str]) -> list[str]:
