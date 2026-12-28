@@ -103,6 +103,13 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   const [draft, setDraft] = useState<DraftResponse | null>(null);
   const [draftStale, setDraftStale] = useState(false);
   const [overrideText, setOverrideText] = useState("");
+  const [sourceEdit, setSourceEdit] = useState("");
+  const [meaningConfirmed, setMeaningConfirmed] = useState(false);
+  const needsMeaningReview = Boolean(draft && (
+    draft.review_required || draft.warnings.length || draft.unsupported_concepts.length ||
+    sourceEdit.trim() !== draft.source_sentence.trim() ||
+    overrideText.trim() !== draft.translated_text.trim()
+  ));
   const [draftLoading, setDraftLoading] = useState(false);
   const [speakLoading, setSpeakLoading] = useState(false);
   const [studentError, setStudentError] = useState<StudentErrorState | null>(null);
@@ -361,6 +368,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       }
       setDraftLoading(false);
       setDraftStale((prev) => (draft ? true : prev));
+      setMeaningConfirmed(false);
       setStudentError(null);
       setSessionNotice(null);
       revokeAudioUrl();
@@ -516,6 +524,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     setDraft(null);
     setDraftStale(false);
     setOverrideText("");
+    setSourceEdit("");
+    setMeaningConfirmed(false);
     setStudentError(null);
     revokeAudioUrl();
     const next = clearTokens(bufferRef.current);
@@ -614,6 +624,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       setDraft(data);
       setDraftStale(false);
       setOverrideText(data.translated_text);
+      setSourceEdit(data.source_sentence);
+      setMeaningConfirmed(false);
       addDiag({
         operation: "POST /draft",
         status: "ok",
@@ -692,10 +704,45 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     }
   }, []);
 
+  // Saving a meaning review produces a fresh, server-validated draft ID.
+  // No speech request is triggered by this action.
+  const handleSaveMeaning = useCallback(async () => {
+    if (!draft || draftStale || draftLoading || !meaningConfirmed || !sourceEdit.trim() || !overrideText.trim() ||
+        draft.glosses.some((gloss) => gloss.trim().toUpperCase() === "UNKNOWN")) return;
+    const requestSeq = ++draftSeqRef.current;
+    const isCurrent = () => requestSeq === draftSeqRef.current && sessionIdRef.current === sessionId;
+    setDraftLoading(true);
+    setStudentError(null);
+    revokeAudioUrl();
+    try {
+      const {data, meta} = await client.reviewDraft({
+        session_id: sessionId, draft_id: draft.draft_id, revision: draft.revision,
+        source_sentence: sourceEdit.trim(), translated_text: overrideText.trim(), meaning_confirmed: true,
+      });
+      if (!isCurrent()) return;
+      setDraft(data);
+      setDraftStale(false);
+      setSourceEdit(data.source_sentence);
+      setOverrideText(data.translated_text);
+      setMeaningConfirmed(false);
+      addDiag({operation: "POST /draft/review", status: "ok", latencyMs: meta.latencyMs, mode: data.mode});
+    } catch (err) {
+      if (!isCurrent()) return;
+      setMeaningConfirmed(false);
+      setStudentError(err instanceof ApiClientError
+        ? {message: err.message, recovery: err.recoveryAction, code: err.code}
+        : {message: "Could not save meaning review.", recovery: "Keep both texts and retry the review."});
+    } finally {
+      if (isCurrent()) setDraftLoading(false);
+    }
+  }, [draft, draftStale, draftLoading, meaningConfirmed, sourceEdit, overrideText,
+      sessionId, client, revokeAudioUrl, addDiag]);
+
   // Explicit Confirm & Speak
   const handleConfirmAndSpeak = useCallback(async () => {
-    if (!draft || draftStale) return;
-    const textToSpeak = overrideText.trim() || draft.translated_text;
+    if (!draft || draftStale || draftLoading || speakLoading || needsMeaningReview ||
+        draft.glosses.some((gloss) => gloss.trim().toUpperCase() === "UNKNOWN")) return;
+    const textToSpeak = draft.translated_text;
     const localKey = `${sessionId}|${draft.draft_id}|${draft.revision}|${textToSpeak}|${voice}|${pace}`;
 
     if (audioUrl && audioCacheKey === localKey) {
@@ -714,7 +761,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         draft_id: draft.draft_id,
         revision: draft.revision,
         confirmed: true,
-        override_text: overrideText.trim() || undefined,
         voice,
         pace,
       });
@@ -759,7 +805,9 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   }, [
     draft,
     draftStale,
-    overrideText,
+    draftLoading,
+    speakLoading,
+    needsMeaningReview,
     sessionId,
     voice,
     pace,
@@ -771,10 +819,10 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   ]);
 
   const handleReplay = useCallback(() => {
-    if (audioUrl) {
+    if (audioUrl && !needsMeaningReview && !draftStale && !draftLoading) {
       void playAudioUrl(audioUrl);
     }
-  }, [audioUrl, playAudioUrl]);
+  }, [audioUrl, playAudioUrl, needsMeaningReview, draftStale, draftLoading]);
 
   // Reverse Turn: Concept Lookup helper
   const runConceptLookup = useCallback(
@@ -910,6 +958,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       setDraft(null);
       setDraftStale(false);
       setOverrideText("");
+    setSourceEdit("");
+    setMeaningConfirmed(false);
       revokeAudioUrl();
       setCaptionResult(null);
       setManualCaptionText(`${ex.staff_reply_caption} (Offline example — not live transcription)`);
@@ -943,6 +993,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     setDraftStale(false);
     setDraftLoading(false);
     setOverrideText("");
+    setSourceEdit("");
+    setMeaningConfirmed(false);
     setContextNote("");
     setFormal(false);
     setStudentError(null);
@@ -1129,6 +1181,9 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
             draft={draft}
             draftStale={draftStale}
             overrideText={overrideText}
+            sourceEdit={sourceEdit}
+            meaningConfirmed={meaningConfirmed}
+            needsMeaningReview={needsMeaningReview}
             draftLoading={draftLoading}
             speakLoading={speakLoading}
             playbackState={playbackState}
@@ -1147,10 +1202,18 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
             onFormalChange={(value) => { setFormal(value); invalidateActiveDraft(); }}
             onContextNoteChange={(value) => { setContextNote(value); invalidateActiveDraft(); }}
             onRequestDraft={() => void handleRequestDraft()}
-            onOverrideTextChange={(value) => { setOverrideText(value); revokeAudioUrl(); }}
+            onOverrideTextChange={(value) => { setOverrideText(value); setMeaningConfirmed(false); revokeAudioUrl(); }}
+            onSourceEditChange={(value) => {
+              setSourceEdit(value);
+              if (draft?.target_lang === "en-IN") setOverrideText(value);
+              setMeaningConfirmed(false);
+              revokeAudioUrl();
+            }}
+            onMeaningConfirmedChange={setMeaningConfirmed}
+            onSaveMeaning={() => void handleSaveMeaning()}
             onConfirmAndSpeak={() => void handleConfirmAndSpeak()}
             onReplay={handleReplay}
-            onOpenFullText={() => setFullTextOpen(true)}
+            onOpenFullText={() => { if (!needsMeaningReview && !draftStale && !draftLoading) setFullTextOpen(true); }}
             onRetryVision={() => setWsRetryTick((t) => t + 1)}
             onStartCamera={handleStartCamera}
             onStopCamera={handleStopCamera}
@@ -1196,8 +1259,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       </div>
 
       <FullTextModal
-        open={fullTextOpen}
-        translatedText={overrideText || draft?.translated_text || ""}
+        open={fullTextOpen && !needsMeaningReview && !draftStale && !draftLoading}
+        translatedText={draft?.translated_text || ""}
         englishText={draft?.source_sentence || ""}
         languageLabel={activeLangLabel}
         onClose={() => setFullTextOpen(false)}

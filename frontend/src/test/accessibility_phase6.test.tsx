@@ -22,7 +22,7 @@ const CAPS: CapabilitiesResponse = {
       input_speech: true,
       output_speech: true,
       tested_live: false,
-      voices: ["shubh", "priya"],
+      voices: ["subhashree_or_customer", "debasish_or_narration", "rashmita_or_companion", "manas_or_customer"],
     },
     "hi-IN": {
       label: "Hindi",
@@ -30,7 +30,7 @@ const CAPS: CapabilitiesResponse = {
       input_speech: true,
       output_speech: true,
       tested_live: false,
-      voices: ["shubh", "priya", "kavya"],
+      voices: ["shubh_hi_customer", "priya_hi_recovery", "kavya_hi_conversational", "rahul_hi_conversational"],
     },
     "en-IN": {
       label: "English (India)",
@@ -38,7 +38,7 @@ const CAPS: CapabilitiesResponse = {
       input_speech: true,
       output_speech: true,
       tested_live: false,
-      voices: ["shubh", "priya", "rahul"],
+      voices: ["shubh_en_narration", "simran_en_conversation", "dev_en_conversational", "ishita_en_customer"],
     },
   },
   default_target_lang: "od-IN",
@@ -130,7 +130,8 @@ describe("Phase 6 accessibility & multilingual rendering", () => {
 
     // Draft displays mixed Odia + long hyphenated name + room number inside readable indic-text block
     await user.click(screen.getByRole("button", { name: /Review & Draft/i }));
-    expect(await screen.findByDisplayValue(/Subhashree-Priyadarshini/i)).toBeInTheDocument();
+    expect((await screen.findByLabelText(/Correct English meaning/i) as HTMLTextAreaElement).value).toContain("Subhashree-Priyadarshini");
+    expect((screen.getByLabelText(/Correct target-language text/i) as HTMLTextAreaElement).value).toContain("Subhashree-Priyadarshini");
 
     // Every button has accessible text or aria-label
     const buttons = screen.getAllByRole("button");

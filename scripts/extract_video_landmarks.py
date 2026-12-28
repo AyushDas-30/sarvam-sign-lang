@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.vision.extractor import MediaPipeLandmarkExtractor
+from src.vision.extractor import DETECTOR_INPUT_CONTRACT, MediaPipeLandmarkExtractor, process_camera_frame
 from src.vision.features import FEATURE_VERSION, extract_window_features
 from src.vision.metadata import (
     ALLOWED_PHASE3_LABELS, RecordingMetadata, load_recordings_metadata,
@@ -66,11 +66,7 @@ def extract_recording(record: RecordingMetadata, video: Path, extractor):
             if (width, height) != (record.frame_width, record.frame_height):
                 raise ValueError("Decoded frame dimensions disagree with metadata.")
             timestamp = record.duration_seconds * i / (record.frame_count - 1)
-            if record.mirrored_preview:
-                frame = cv2.flip(frame, 1)
-            frames.append(extractor.process_bgr(
-                frame, timestamp, mirrored=record.mirrored_preview
-            ))
+            frames.append(process_camera_frame(extractor, frame, timestamp))
         if len(frames) != record.frame_count:
             raise ValueError(f"Decoded {len(frames)} of {record.frame_count} indexed frames.")
         return extract_window_features(frames)
@@ -90,6 +86,7 @@ def write_sample(path: Path, record: RecordingMetadata, result, *, overwrite: bo
             temp_path, result, label=record.label, clip_id=record.clip_id,
             recording_id=record.recording_id, signer_id=record.signer_id,
             session_id=record.session_id, synthetic=False,
+            detector_input=DETECTOR_INPUT_CONTRACT,
         )
         sample = load_feature_npz(temp_path)
         info = inspect_feature_sample(sample)

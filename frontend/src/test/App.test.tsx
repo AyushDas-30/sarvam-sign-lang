@@ -27,7 +27,7 @@ const MOCK_CAPS: CapabilitiesResponse = {
       input_speech: true,
       output_speech: true,
       tested_live: false,
-      voices: ["shubh", "priya"],
+      voices: ["subhashree_or_customer", "debasish_or_narration", "rashmita_or_companion", "manas_or_customer"],
     },
     "hi-IN": {
       label: "Hindi",
@@ -35,7 +35,7 @@ const MOCK_CAPS: CapabilitiesResponse = {
       input_speech: true,
       output_speech: true,
       tested_live: false,
-      voices: ["shubh", "priya", "kavya"],
+      voices: ["shubh_hi_customer", "priya_hi_recovery", "kavya_hi_conversational", "rahul_hi_conversational"],
     },
     "en-IN": {
       label: "English (India)",
@@ -43,7 +43,7 @@ const MOCK_CAPS: CapabilitiesResponse = {
       input_speech: true,
       output_speech: true,
       tested_live: false,
-      voices: ["shubh", "priya", "rahul"],
+      voices: ["shubh_en_narration", "simran_en_conversation", "dev_en_conversational", "ishita_en_customer"],
     },
   },
   default_target_lang: "od-IN",
@@ -119,12 +119,22 @@ function makeFakeClient(overrides: Partial<SignSetuApiClient> = {}): SignSetuApi
       },
       meta: { latencyMs: 12 },
     })),
+    reviewDraft: vi.fn(async (p) => ({
+      data: {
+        draft_id: "reviewed-1", session_id: p.session_id, revision: p.revision,
+        glosses: ["I", "NEED", "HELP"], source_sentence: p.source_sentence,
+        translated_text: p.translated_text, target_lang: "od-IN",
+        warnings: [], unsupported_concepts: [], review_required: false, manually_reviewed: true,
+        requires_confirmation: true, cache_hit: false, mode: "mock" as const,
+      },
+      meta: { latencyMs: 1 },
+    })),
     speakDraft: vi.fn(async (p) => ({
       data: {
         audio_base64: dummyWavB64,
         mime_type: "audio/wav",
         language_code: "od-IN",
-        voice: p.voice ?? "shubh",
+        voice: p.voice ?? "subhashree_or_customer",
         pace: p.pace ?? 1,
         model: "bulbul:v4-flash",
         duration_ms: 420,
@@ -279,7 +289,7 @@ describe("SignSetu Phase 2 Interface", () => {
 
     // Hindi voices include kavya
     const voiceSelect = screen.getByLabelText(/Voice/i);
-    expect(within(voiceSelect).getByRole("option", { name: "kavya" })).toBeInTheDocument();
+    expect(within(voiceSelect).getByRole("option", { name: "kavya_hi_conversational" })).toBeInTheDocument();
   });
 
   it("T10: shows clear recovery guidance without inventing a caption on silent/invalid audio", async () => {
@@ -436,4 +446,58 @@ describe("Post-pilot session safety", () => {
     expect(play).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /Confirm & Speak/i })).toBeDisabled();
   });
+});
+
+
+it("blocks unknown sign speech via button and keyboard", async () => {
+  const user = userEvent.setup();
+  const client = makeFakeClient();
+  render(<App apiClient={client} disableWebSocket />);
+  await screen.findByText(/Camera recognition unavailable/i);
+  await user.type(screen.getByLabelText(/Add custom name, number, or word token/i), "UNKNOWN");
+  await user.click(screen.getByRole("button", { name: "Add Token" }));
+  await user.click(screen.getByRole("button", { name: /Review & Draft/i }));
+  expect(await screen.findByText(/Speech locked: replace or remove UNKNOWN/i)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Confirm & Speak/i })).toBeDisabled();
+  await user.keyboard("s");
+  expect(client.speakDraft).not.toHaveBeenCalled();
+});
+
+
+it("requires saved meaning review before speaking, even via keyboard", async () => {
+  const user = userEvent.setup();
+  const normal = makeFakeClient();
+  const client = makeFakeClient({
+    createDraft: vi.fn(async (p, signal) => {
+      const result = await normal.createDraft(p, signal);
+      return {...result, data: {...result.data, warnings: ["Verify intended meaning."], review_required: true}};
+    }),
+  });
+  render(<App apiClient={client} disableWebSocket />);
+  await screen.findByText(/Camera recognition unavailable/i);
+  await user.click(screen.getByRole("button", {name: "+ I"}));
+  await user.click(screen.getByRole("button", {name: "+ NEED"}));
+  await user.click(screen.getByRole("button", {name: "+ HELP"}));
+  await user.click(screen.getByRole("button", {name: /Review & Draft/i}));
+  expect(await screen.findByText(/Speech locked until meaning is reviewed/i)).toBeInTheDocument();
+  expect(screen.getByRole("button", {name: /Confirm & Speak/i})).toBeDisabled();
+  await user.keyboard("{Alt>}s{/Alt}");
+  expect(client.speakDraft).not.toHaveBeenCalled();
+  const save = screen.getByRole("button", {name: /Save reviewed message/i});
+  expect(save).toBeDisabled();
+  const source = screen.getByLabelText(/Correct English meaning/i);
+  const target = screen.getByLabelText(/Correct target-language text/i);
+  await user.clear(source);
+  await user.type(source, "I need help, please.");
+  await user.clear(target);
+  await user.type(target, "Corrected target text.");
+  await user.click(screen.getByRole("checkbox", {name: /corrected or clarified the message/i}));
+  await user.click(save);
+  await waitFor(() => expect(client.reviewDraft).toHaveBeenCalledWith(expect.objectContaining({
+    source_sentence: "I need help, please.", translated_text: "Corrected target text.", meaning_confirmed: true,
+  })));
+  await screen.findByText(/Meaning saved after your review/i);
+  expect(client.speakDraft).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", {name: /Confirm & Speak/i}));
+  await waitFor(() => expect(client.speakDraft).toHaveBeenCalledWith(expect.objectContaining({draft_id: "reviewed-1", confirmed: true})));
 });

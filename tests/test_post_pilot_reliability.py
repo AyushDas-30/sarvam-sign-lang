@@ -10,8 +10,9 @@ from src.ml.splits import split_by_signer, verify_split_disjointness
 from src.pipeline.conversation import ConversationPipeline
 from src.pipeline.session import SessionManager
 from src.sarvam.client import SarvamService
-from src.sarvam.config import Settings
-from src.sarvam.errors import RateLimitError, StaleRevisionError
+from src.sarvam.config import Settings, default_voice_for_model, language_matrix_for_model
+from src.sarvam.errors import NetworkBlockedError, RateLimitError, StaleRevisionError, UnsupportedOptionError
+from src.sarvam.validators import validate_tts_options
 from src.vision.metadata import RecordingMetadata
 from src.sarvam.mocks import generate_test_wav
 
@@ -87,6 +88,85 @@ def test_retry_respects_provider_delay_and_disables_sdk_retries():
         assert svc._run_with_bounded_retry("draft", call) == "done"
         assert sleep.call_args.args[0] >= 2
         assert all(r["max_retries"] == 0 for r in requests)
+
+
+def test_sdk_initialization_error_is_safe_and_tracked():
+    svc = SarvamService(Settings(mock_sarvam=False, sarvam_api_key="synthetic-test-key"))
+    with patch("sarvamai.SarvamAI", side_effect=ImportError("private transport details")):
+        with pytest.raises(NetworkBlockedError) as exc:
+            svc.draft_sentence(["I", "NEED", "HELP"])
+    assert "private transport details" not in str(exc.value)
+    assert "synthetic-test-key" not in str(exc.value)
+    assert svc.usage_log[-1].status == "network_blocked"
+
+
+def test_tts_only_smoke_saves_audio_without_stt(tmp_path, monkeypatch, capsys):
+    from scripts.smoke_conversation import main
+
+    output = tmp_path / "reply.wav"
+    monkeypatch.setattr("sys.argv", ["smoke_conversation.py", "--mock", "--lang", "od-IN",
+                                     "--tts-only", "--tts-output", str(output), "--no-retries"])
+    with patch.object(SarvamService, "transcribe_audio", side_effect=AssertionError("unexpected STT call")):
+        assert main() == 0
+    assert output.read_bytes().startswith(b"RIFF")
+    assert '"service": "tts"' in capsys.readouterr().out
+
+
+def test_bulbul_models_use_compatible_speaker_ids():
+    for model in ("bulbul:v3", "bulbul:v4-flash"):
+        matrix = language_matrix_for_model(model)
+        assert ConversationPipeline(Settings(mock_sarvam=True, tts_model=model)).get_capabilities()["languages"] == matrix
+        for language, info in matrix.items():
+            default = default_voice_for_model(model, language)
+            assert default in info["voices"]
+            for voice in info["voices"]:
+                validate_tts_options(language, voice, model=model)
+        invalid = "subhashree_or_customer" if model == "bulbul:v3" else "shubh"
+        with pytest.raises(UnsupportedOptionError):
+            validate_tts_options("od-IN", invalid, model=model)
+
+
+def test_direct_tts_smoke_does_not_repeat_draft_or_translation(tmp_path, monkeypatch):
+    from scripts.smoke_conversation import main
+
+    output = tmp_path / "speech.wav"
+    monkeypatch.setattr("sys.argv", ["smoke_conversation.py", "--mock", "--lang", "hi-IN",
+                                     "--tts-only", "--tts-text", "I need help.", "--tts-output", str(output)])
+    with patch.object(SarvamService, "draft_sentence", side_effect=AssertionError("unexpected draft")), \
+         patch.object(SarvamService, "translate", side_effect=AssertionError("unexpected translation")), \
+         patch.object(SarvamService, "transcribe_audio", side_effect=AssertionError("unexpected STT")):
+        assert main() == 0
+    assert output.read_bytes().startswith(b"RIFF")
+
+
+def test_stt_only_smoke_does_not_call_other_services(tmp_path, monkeypatch, capsys):
+    from scripts.smoke_conversation import main
+
+    sample = tmp_path / "input.wav"
+    sample.write_bytes(generate_test_wav(0.3))
+    monkeypatch.setattr("sys.argv", ["smoke_conversation.py", "--mock", "--lang", "od-IN",
+                                     "--stt-only", "--audio", str(sample), "--no-retries"])
+    with patch.object(SarvamService, "draft_sentence", side_effect=AssertionError("unexpected draft")), \
+         patch.object(SarvamService, "translate", side_effect=AssertionError("unexpected translation")), \
+         patch.object(SarvamService, "synthesize_speech", side_effect=AssertionError("unexpected TTS")):
+        assert main() == 0
+    assert '"service": "stt"' in capsys.readouterr().out
+
+
+def test_private_reply_recorder_writes_pcm_wav(tmp_path, monkeypatch):
+    import wave
+    import numpy as np
+    import scripts.record_reply as recorder
+
+    monkeypatch.setattr(recorder, "ROOT", tmp_path)
+    monkeypatch.setattr("sys.argv", ["record_reply.py", "--lang", "od-IN", "--seconds", "3",
+                                     "--consent-recorded"])
+    with patch("sounddevice.query_devices", return_value={"name": "mock mic", "default_samplerate": 16000}), \
+         patch("sounddevice.rec", return_value=np.ones((48000, 1), dtype=np.int16)), \
+         patch("sounddevice.wait"), patch("sounddevice.stop"), patch("time.sleep"):
+        assert recorder.main() == 0
+    with wave.open(str(tmp_path / "data/private/human_odia.wav"), "rb") as wav:
+        assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(), wav.getnframes()) == (1, 2, 16000, 48000)
 
 
 def test_caption_rejects_oversized_upload():

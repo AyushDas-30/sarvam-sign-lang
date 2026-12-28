@@ -13,6 +13,18 @@ import numpy as np
 from src.vision.features import RawFrameLandmarks
 
 
+# Keep detector pixels independent of the user's display preference. Legacy
+# archived pilot extraction used mirrored raw frames; normalization reverses x.
+DETECTOR_INPUT_CONTRACT = "mirrored_raw_v1"
+
+
+def process_camera_frame(extractor, frame_bgr: np.ndarray, timestamp_s: float) -> RawFrameLandmarks:
+    """Process an unmirrored camera/MP4 frame under the shared detector contract."""
+    import cv2
+
+    return extractor.process_bgr(cv2.flip(frame_bgr, 1), timestamp_s, mirrored=True)
+
+
 def _landmarks_to_array(landmarks) -> Optional[np.ndarray]:  # type: ignore[no-untyped-def]
     if landmarks is None:
         return None

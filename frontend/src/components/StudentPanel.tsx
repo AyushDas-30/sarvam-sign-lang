@@ -51,6 +51,9 @@ interface StudentPanelProps {
   draft: DraftResponse | null;
   draftStale: boolean;
   overrideText: string;
+  sourceEdit: string;
+  meaningConfirmed: boolean;
+  needsMeaningReview: boolean;
   draftLoading: boolean;
   speakLoading: boolean;
   playbackState: "idle" | "playing" | "ready" | "error";
@@ -70,6 +73,9 @@ interface StudentPanelProps {
   onContextNoteChange: (note: string) => void;
   onRequestDraft: () => void;
   onOverrideTextChange: (text: string) => void;
+  onSourceEditChange: (text: string) => void;
+  onMeaningConfirmedChange: (value: boolean) => void;
+  onSaveMeaning: () => void;
   onConfirmAndSpeak: () => void;
   onReplay: () => void;
   onOpenFullText: () => void;
@@ -101,6 +107,9 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
   draft,
   draftStale,
   overrideText,
+  sourceEdit,
+  meaningConfirmed,
+  needsMeaningReview,
   draftLoading,
   speakLoading,
   playbackState,
@@ -120,6 +129,9 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
   onContextNoteChange,
   onRequestDraft,
   onOverrideTextChange,
+  onSourceEditChange,
+  onMeaningConfirmedChange,
+  onSaveMeaning,
   onConfirmAndSpeak,
   onReplay,
   onOpenFullText,
@@ -200,8 +212,11 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
     activeMode !== "offline_demo" &&
     activeMode !== "unreachable";
 
+  const containsUnknown = draft?.glosses.some((gloss) => gloss.trim().toUpperCase() === "UNKNOWN") ?? false;
   const canSpeak =
     Boolean(draft) &&
+    !containsUnknown &&
+    !needsMeaningReview &&
     !draftStale &&
     !speakLoading &&
     !draftLoading &&
@@ -748,29 +763,35 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
             </div>
           )}
 
-          <div>
-            <p className="muted-note">Proposed English sentence:</p>
-            <p className="draft-english">{draft.source_sentence}</p>
+          <div className="field">
+            <label htmlFor="source-edit-input">Correct English meaning</label>
+            <textarea
+              id="source-edit-input"
+              className="textarea"
+              value={sourceEdit}
+              maxLength={500}
+              disabled={draftStale || draftLoading || containsUnknown}
+              onChange={(e) => onSourceEditChange(e.target.value)}
+            />
+            {sourceEdit.trim() !== draft.source_sentence.trim() && (
+              <p className="muted-note">Previous draft: {draft.source_sentence}</p>
+            )}
           </div>
-
-          <div>
-            <p className="muted-note">
-              Target output ({languages[draft.target_lang]?.label || draft.target_lang}):
-            </p>
-            <p className="draft-translated indic-text">{overrideText || draft.translated_text}</p>
-          </div>
-
           <div className="field">
             <label htmlFor="override-text-input">
-              Edit text before speaking (optional — overrides spoken text only)
+              Correct target-language text ({languages[draft.target_lang]?.label || draft.target_lang})
             </label>
             <textarea
               id="override-text-input"
               className="textarea indic-text"
               value={overrideText}
               maxLength={500}
+              disabled={draftStale || draftLoading || containsUnknown || draft.target_lang === "en-IN"}
               onChange={(e) => onOverrideTextChange(e.target.value)}
             />
+            {overrideText.trim() !== draft.translated_text.trim() && (
+              <p className="muted-note indic-text">Previous translation: {draft.translated_text}</p>
+            )}
           </div>
 
           {draft.warnings.length > 0 && (
@@ -797,6 +818,31 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
             </div>
           )}
 
+          {draft.manually_reviewed && !needsMeaningReview && !draftStale && (
+            <p className="muted-note" role="status">Meaning saved after your review. Confirm and speak when ready.</p>
+          )}
+          {needsMeaningReview && !containsUnknown && !draftStale && (
+            <div className="banner banner-warning" role="status">
+              <IconWarning />
+              <div className="banner-body">
+                <strong>Speech locked until meaning is reviewed.</strong>
+                <span>Resolve the warnings and check both languages. If you are unsure, clarify the tokens or context and draft again; ask a fluent speaker for help if needed.</span>
+                <label>
+                  <input type="checkbox" checked={meaningConfirmed}
+                    disabled={draftLoading}
+                    onChange={(e) => onMeaningConfirmedChange(e.target.checked)} />
+                  {" "}I have corrected or clarified the message and verified that both texts express my intended meaning.
+                </label>
+                <button type="button" className="btn" onClick={onSaveMeaning}
+                  disabled={!meaningConfirmed || !sourceEdit.trim() || !overrideText.trim() || draftLoading}>
+                  Save reviewed message
+                </button>
+              </div>
+            </div>
+          )}
+          {containsUnknown && (
+            <p className="muted-note" role="status">Speech locked: replace or remove UNKNOWN and generate a fresh draft.</p>
+          )}
           <p className="muted-note">
             Nothing plays automatically. Confirm this message to play speech aloud, or show the text on screen.
           </p>
@@ -815,14 +861,14 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
             <button
               type="button"
               className="btn"
-              disabled={!hasReplayAudio || playbackState === "playing"}
+              disabled={!hasReplayAudio || playbackState === "playing" || needsMeaningReview || draftStale || draftLoading}
               onClick={onReplay}
             >
               <IconReplay />
               {playbackState === "playing" ? "Playing…" : "Replay Audio"}
             </button>
 
-            <button type="button" className="btn" onClick={onOpenFullText}>
+            <button type="button" className="btn" onClick={onOpenFullText} disabled={needsMeaningReview || containsUnknown || draftStale || draftLoading}>
               <IconExpand />
               Show Text
             </button>

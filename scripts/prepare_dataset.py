@@ -35,6 +35,7 @@ from src.vision.metadata import (  # noqa: E402
     load_recordings_metadata,
     validate_ready_for_training,
 )
+from src.vision.extractor import DETECTOR_INPUT_CONTRACT
 from src.vision.recorder import inspect_feature_sample, load_feature_npz, save_feature_npz  # noqa: E402
 
 
@@ -154,6 +155,8 @@ def _verify_and_split(
             invalid_samples.append({"clip_id": rec.clip_id, "reason": "feature_file_not_found"})
             continue
         sample = load_feature_npz(npz_path)
+        if not rec.synthetic and sample["detector_input"] != DETECTOR_INPUT_CONTRACT:
+            raise ValueError("Unverified detector orientation: re-extract all indexed raw videos into a fresh landmarks directory before preparing the dataset.")
         info = inspect_feature_sample(sample)
         if not (info["shape_ok"] and info["all_finite"] and info["masks_zeroed_ok"] and info["feature_version"] == FEATURE_VERSION):
             invalid_samples.append({"clip_id": rec.clip_id, "reason": "failed_integrity_check", "details": info})

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from src.sarvam.config import ALLOWED_AUDIO_MIME_TYPES, ALLOWED_TTS_PACES, INITIAL_LANGUAGE_MATRIX
+from src.sarvam.config import ALLOWED_AUDIO_MIME_TYPES, ALLOWED_TTS_PACES, language_matrix_for_model
 from src.sarvam.errors import (
     AudioValidationError,
     MalformedResponseError,
@@ -177,6 +177,8 @@ def validate_draft_output(raw_text: str, input_glosses: list[str]) -> tuple[Draf
 
     # Check unknown token marker.
     if "UNKNOWN" in expected_norm:
+        if "UNKNOWN" not in [_norm_token(token) for token in parsed.unsupported_concepts]:
+            parsed.unsupported_concepts.append("UNKNOWN")
         warnings.append(
             "Unknown sign token present. Replace or remove it before speaking."
         )
@@ -202,9 +204,9 @@ def validate_concept_output(raw_text: str) -> ConceptLLMOutput:
         ) from exc
 
 
-def validate_tts_options(language_code: str, voice: str, pace: float = 1.0) -> None:
+def validate_tts_options(language_code: str, voice: str, pace: float = 1.0, *, model: str = "bulbul:v4-flash") -> None:
     """Validate TTS language, voice, and pace against the verified allowlist."""
-    lang_info = INITIAL_LANGUAGE_MATRIX.get(language_code)
+    lang_info = language_matrix_for_model(model).get(language_code)
     if lang_info is None or not lang_info.get("output_speech"):
         raise UnsupportedOptionError(
             f"TTS language '{language_code}' is not enabled.",

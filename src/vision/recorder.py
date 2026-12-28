@@ -8,6 +8,7 @@ from typing import Optional
 
 import numpy as np
 
+from src.vision.extractor import DETECTOR_INPUT_CONTRACT, process_camera_frame
 from src.vision.features import (
     FEATURE_VERSION,
     WINDOW_STEPS,
@@ -28,6 +29,7 @@ def save_feature_npz(
     signer_id: str,
     session_id: str,
     synthetic: bool = False,
+    detector_input: str = "legacy_unknown",
 ) -> Path:
     """Save extracted `(30, 142)` tensor and validity mask to a compressed `.npz` file."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -44,6 +46,7 @@ def save_feature_npz(
         accepted=np.array(bool(result.accepted)),
         valid_frame_ratio=np.array(float(result.valid_frame_ratio)),
         synthetic=np.array(bool(synthetic)),
+        detector_input=np.array(detector_input),
     )
     return path
 
@@ -65,6 +68,7 @@ def load_feature_npz(path: Path) -> dict[str, object]:
             "accepted": bool(data["accepted"].item()),
             "valid_frame_ratio": float(data["valid_frame_ratio"].item()),
             "synthetic": bool(data["synthetic"].item()) if "synthetic" in data else False,
+            "detector_input": str(data["detector_input"].item()) if "detector_input" in data else "legacy_unknown",
         }
 
 
@@ -313,9 +317,8 @@ def record_clip_from_camera(
             writer.write(frame)
 
             elapsed = time.perf_counter() - t0
-            # Run MediaPipe on the unflipped frame so HandLandmarker and PoseLandmarker agree
-            # on anatomical left/right and match the saved raw MP4; mirror only the UI preview.
-            lm = extractor.process_bgr(frame, elapsed, mirrored=False)
+            # Raw MP4 remains unflipped; detector orientation is independent of preview.
+            lm = process_camera_frame(extractor, frame, elapsed)
             frames_landmarks.append(lm)
 
             if show_preview:
@@ -366,6 +369,7 @@ def record_clip_from_camera(
         signer_id=signer_id,
         session_id=session_id,
         synthetic=False,
+        detector_input=DETECTOR_INPUT_CONTRACT,
     )
 
     meta = RecordingMetadata(

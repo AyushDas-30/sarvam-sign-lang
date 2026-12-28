@@ -10,16 +10,18 @@ from src.pipeline.cache import make_audio_cache_key, make_draft_cache_key
 from src.pipeline.session import DraftRecord, SessionManager
 from src.sarvam.client import SarvamService
 from src.sarvam.config import (
-    DEFAULT_VOICE_BY_LANG,
     INITIAL_LANGUAGE_MATRIX,
     PROMPT_VERSION,
     Settings,
+    default_voice_for_model,
+    language_matrix_for_model,
 )
 from src.sarvam.errors import (
     ConfirmationRequiredError,
     StaleRevisionError,
     UnsupportedOptionError,
 )
+from src.sarvam.meaning import check_meaning, generated_advisories
 from src.sarvam.schemas import ConceptLookupResult, STTResult, TTSResult
 from src.sarvam.validators import load_clip_manifest, validate_tts_options
 from src.vision.live import VisionSessionManager, inspect_model_bundle_status
@@ -70,7 +72,7 @@ class ConversationPipeline:
             "verified_clips_count": len(clips),
             "verified_clip_ids": sorted(clips.keys()),
             "manifest_version": manifest_version,
-            "languages": INITIAL_LANGUAGE_MATRIX,
+            "languages": language_matrix_for_model(self.settings.tts_model),
             "default_target_lang": self.settings.default_target_lang,
             "models": self.settings.safe_summary()["models"],
             "privacy": {
@@ -159,6 +161,10 @@ class ConversationPipeline:
             source_sentence = draft_out.sentence
             translated_text = translation.translated_text
             unsupported = list(draft_out.unsupported_concepts)
+            warnings = list(dict.fromkeys([*warnings, *check_meaning(
+                active_glosses, source_sentence, translated_text, lang,
+                mock=self.settings.active_mode == "mock",
+            ), *generated_advisories(source_sentence, translated_text, lang)]))
             # Build cache entry; publish only if session is still current.
             entry = {
                 "source_sentence": source_sentence,
@@ -190,6 +196,7 @@ class ConversationPipeline:
                 target_lang=lang,
                 warnings=warnings,
                 unsupported_concepts=unsupported,
+                review_required=bool(warnings or unsupported),
                 requires_confirmation=True,
                 cache_hit=cache_hit,
                 mode=self.settings.active_mode,
@@ -199,6 +206,10 @@ class ConversationPipeline:
             while len(state.drafts) > 32:
                 state.drafts.pop(next(iter(state.drafts)))
 
+        return self._draft_response(record)
+
+    @staticmethod
+    def _draft_response(record: DraftRecord) -> dict[str, Any]:
         return {
             "draft_id": record.draft_id,
             "session_id": record.session_id,
@@ -209,10 +220,73 @@ class ConversationPipeline:
             "target_lang": record.target_lang,
             "warnings": record.warnings,
             "unsupported_concepts": record.unsupported_concepts,
+            "review_required": record.review_required,
+            "manually_reviewed": record.manually_reviewed,
             "requires_confirmation": True,
             "cache_hit": record.cache_hit,
             "mode": record.mode,
         }
+
+    def review_draft(
+        self, *, session_id: str, draft_id: str, revision: int,
+        source_sentence: str, translated_text: str, meaning_confirmed: bool,
+    ) -> dict[str, Any]:
+        """Save a human-reviewed text pair as a new draft; never call AI or play audio here."""
+        if not meaning_confirmed:
+            raise ConfirmationRequiredError(
+                "Explicit meaning review of both texts is required.",
+                recovery_action="Correct or clarify the message, then confirm that both texts express your intent.",
+            )
+        source = source_sentence.strip()
+        target = translated_text.strip()
+        if not source or not target or len(source) > 500 or len(target) > 500:
+            raise UnsupportedOptionError("Both reviewed texts must contain 1–500 characters.",
+                                         code="invalid_review_text")
+        state = self.sessions.get(session_id)
+        if state is None:
+            raise StaleRevisionError("Draft session was not found.", code="session_not_found", http_status=404)
+        with state.lock:
+            original = state.drafts.get(draft_id)
+            if original is None or original.session_id != session_id:
+                raise StaleRevisionError("Draft ID does not belong to this session.",
+                                         code="draft_not_found", http_status=404)
+            if (state.closed or self.sessions.get(session_id) is not state
+                    or original.superseded or state.latest_draft_id != draft_id
+                    or revision != original.revision or revision != state.buffer.revision):
+                raise StaleRevisionError("Review is outdated. Request a fresh draft.")
+            if any(gloss.strip().upper() == "UNKNOWN" for gloss in original.glosses):
+                raise UnsupportedOptionError("Unknown sign must be corrected before speaking.", code="unknown_token",
+                                             recovery_action="Remove or replace UNKNOWN and generate a fresh draft.")
+            issues = check_meaning(original.glosses, source, target, original.target_lang,
+                                   mock=self.settings.active_mode == "mock")
+            if issues:
+                raise UnsupportedOptionError(
+                    "Meaning correction still required: " + " ".join(issues),
+                    code="meaning_correction_required",
+                    recovery_action="Correct both texts or edit the sign tokens, then review again.",
+                )
+            # If English changed while the target stayed identical, the reviewer must
+            # deliberately edit/re-enter the target meaning via a new generated draft
+            # or a corrected translation, rather than accidentally confirming stale text.
+            if (original.target_lang != "en-IN" and source != original.source_sentence.strip()
+                    and target == original.translated_text.strip()):
+                raise UnsupportedOptionError(
+                    "The English text changed but its translation did not.",
+                    code="translation_review_required",
+                    recovery_action="Update the target-language text to match, or clarify your tokens/context and regenerate.",
+                )
+            state.invalidate_drafts()
+            record = DraftRecord(
+                draft_id=uuid.uuid4().hex, session_id=session_id, revision=revision,
+                glosses=list(original.glosses), source_sentence=source, translated_text=target,
+                target_lang=original.target_lang, warnings=[], unsupported_concepts=[],
+                review_required=False, manually_reviewed=True, mode=original.mode,
+            )
+            state.drafts[record.draft_id] = record
+            state.latest_draft_id = record.draft_id
+            while len(state.drafts) > 32:
+                state.drafts.pop(next(iter(state.drafts)))
+            return self._draft_response(record)
 
     def edit_session_tokens(
         self,
@@ -279,12 +353,30 @@ class ConversationPipeline:
                     "Draft revision is outdated; speech playback was blocked.",
                     recovery_action="Draft changed after review. Confirm the latest draft before speaking.",
                 )
+            if any(gloss.strip().upper() == "UNKNOWN" for gloss in record.glosses):
+                raise UnsupportedOptionError(
+                    "Unknown sign must be corrected before speaking.",
+                    code="unknown_token",
+                    recovery_action="Remove or replace UNKNOWN and generate a fresh draft.",
+                )
+            if record.review_required:
+                raise ConfirmationRequiredError(
+                    "This draft needs meaning review before speech.",
+                    code="meaning_review_required",
+                    recovery_action="Resolve warnings and save the reviewed English and target texts before confirming speech.",
+                )
+            if override_text is not None and override_text.strip() != record.translated_text.strip():
+                raise ConfirmationRequiredError(
+                    "Edited text must be saved and reviewed before speech.",
+                    code="meaning_review_required",
+                    recovery_action="Save both reviewed texts, then confirm the new draft.",
+                )
             generation = state.generation
             lang = record.target_lang
-            text_to_speak = override_text.strip() if override_text and override_text.strip() else record.translated_text
+            text_to_speak = record.translated_text
 
-        chosen_voice = voice or DEFAULT_VOICE_BY_LANG.get(lang, "subhashree_or_customer")
-        validate_tts_options(lang, chosen_voice, pace)
+        chosen_voice = voice or default_voice_for_model(self.settings.tts_model, lang)
+        validate_tts_options(lang, chosen_voice, pace, model=self.settings.tts_model)
 
         # Key audio cache strictly by exact text + lang + model + voice + pace (session-scoped).
         audio_key = make_audio_cache_key(

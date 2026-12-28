@@ -23,7 +23,8 @@ def record(**changes):
     return RecordingMetadata(**values)
 
 
-def test_extraction_uses_capture_duration_and_mirrors_once(monkeypatch):
+@pytest.mark.parametrize("mirrored_preview", [True, False])
+def test_extraction_uses_capture_duration_and_mirrors_once(monkeypatch, mirrored_preview):
     frame = np.zeros((4, 6, 3), dtype=np.uint8)
     frame[:, 0] = 123
     capture = Mock()
@@ -42,7 +43,7 @@ def test_extraction_uses_capture_duration_and_mirrors_once(monkeypatch):
         return sample
 
     extractor.process_bgr.side_effect = process
-    result = extract_recording(record(), Path("clip.mp4"), extractor)
+    result = extract_recording(record(mirrored_preview=mirrored_preview), Path("clip.mp4"), extractor)
     assert result.features.shape == (30, 142)
     assert result.raw_frame_count == 4
     assert [call.args[1] for call in extractor.process_bgr.call_args_list] == pytest.approx([0, 0.4, 0.8, 1.2])
@@ -75,6 +76,7 @@ def test_sample_preserves_identity_and_requires_explicit_overwrite(tmp_path):
     assert sample["recording_id"] == meta.recording_id
     assert sample["signer_id"] == meta.signer_id
     assert sample["label"] == meta.label
+    assert sample["detector_input"] == "mirrored_raw_v1"
     before = path.read_bytes()
     with pytest.raises(FileExistsError):
         write_sample(path, meta, result)
@@ -91,3 +93,20 @@ def test_low_evidence_is_saved_but_rejected(tmp_path):
     info = write_sample(path, record(label="BACKGROUND"), result)
     assert not info["accepted"]
     assert not load_feature_npz(path)["accepted"]
+
+
+def test_legacy_real_features_require_reextraction(tmp_path):
+    from scripts.prepare_dataset import _verify_and_split
+    from scripts.train_baseline import _validated_sample
+    from src.vision.recorder import save_feature_npz
+    meta = record()
+    features = extract_window_features(make_synthetic_frame_sequence("HELP"))
+    save_feature_npz(tmp_path / "clip.npz", features, label=meta.label,
+        clip_id=meta.clip_id, recording_id=meta.recording_id,
+        signer_id=meta.signer_id, session_id=meta.session_id)
+    with pytest.raises(ValueError, match="Unverified detector orientation"):
+        _validated_sample(meta, tmp_path)
+    with pytest.raises(ValueError, match="Unverified detector orientation"):
+        _verify_and_split([meta], tmp_path, is_synthetic=False)
+    write_sample(tmp_path / "clip.npz", meta, features, overwrite=True)
+    assert _validated_sample(meta, tmp_path)["detector_input"] == "mirrored_raw_v1"

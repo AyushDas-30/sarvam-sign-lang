@@ -153,6 +153,25 @@ export function createApiClient(baseUrl: string = DEFAULT_API_BASE) {
       });
     },
 
+    reviewDraft(
+      params: {
+        session_id: string;
+        draft_id: string;
+        revision: number;
+        source_sentence: string;
+        translated_text: string;
+        meaning_confirmed: boolean;
+      },
+      signal?: AbortSignal,
+    ) {
+      return requestJson<DraftResponse>(root + "/draft/review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(params),
+        signal,
+      });
+    },
+
     speakDraft(
       params: {
         session_id: string;

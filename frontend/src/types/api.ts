@@ -70,6 +70,8 @@ export interface DraftResponse {
   target_lang: string;
   warnings: string[];
   unsupported_concepts: string[];
+  review_required?: boolean;
+  manually_reviewed?: boolean;
   requires_confirmation: boolean;
   cache_hit: boolean;
   mode: ActiveMode;

@@ -65,6 +65,31 @@ DEFAULT_VOICE_BY_LANG: dict[str, str] = {
     "od-IN": "subhashree_or_customer",
 }
 
+# The UI advertises actual provider IDs, not aliases. Keep the optional v3
+# configuration usable without sending v4 persona IDs to a v3 model.
+BULBUL_V3_VOICES: dict[str, list[str]] = {
+    "en-IN": ["shubh", "priya", "rahul"],
+    "hi-IN": ["shubh", "priya", "kavya"],
+    "od-IN": ["shubh", "priya"],
+}
+
+
+def language_matrix_for_model(model: str) -> dict[str, dict[str, object]]:
+    """Return a fresh capability matrix with model-compatible speaker IDs."""
+    matrix = {lang: {**info, "voices": list(info["voices"])} for lang, info in INITIAL_LANGUAGE_MATRIX.items()}
+    if model == "bulbul:v3":
+        for lang, info in matrix.items():
+            info["voices"] = list(BULBUL_V3_VOICES[lang])
+            info["tested_live"] = False
+    return matrix
+
+
+def default_voice_for_model(model: str, language_code: str) -> str:
+    """Choose the default voice exposed for the selected model and language."""
+    if model == "bulbul:v3":
+        return BULBUL_V3_VOICES[language_code][0]
+    return DEFAULT_VOICE_BY_LANG[language_code]
+
 ALLOWED_TTS_PACES = (0.5, 2.0)  # min, max inclusive
 ALLOWED_STT_MODES = ("transcribe", "translate", "verbatim", "translit", "codemix")
 ALLOWED_AUDIO_MIME_TYPES = (
@@ -73,7 +98,7 @@ ALLOWED_AUDIO_MIME_TYPES = (
     "audio/wave",
 )
 
-PROMPT_VERSION = "draft-v1.0"
+PROMPT_VERSION = "draft-v1.1"
 CONCEPT_PROMPT_VERSION = "concepts-v1.0"
 
 
@@ -106,7 +131,7 @@ class Settings:
     )
 
     timeout_seconds: float = 15.0
-    max_output_tokens_draft: int = 128
+    max_output_tokens_draft: int = 384
     max_output_tokens_concepts: int = 256
     max_retries: int = 1
     max_audio_bytes: int = 5 * 1024 * 1024

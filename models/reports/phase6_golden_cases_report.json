@@ -71,7 +71,7 @@
       "target_lang": "en-IN",
       "automated_pass": true,
       "missing_must_preserve": [],
-      "warning_count": 0,
+      "warning_count": 1,
       "requires_confirmation": true,
       "human_reviewed": false
     },
@@ -121,7 +121,7 @@
       "target_lang": "od-IN",
       "automated_pass": true,
       "missing_must_preserve": [],
-      "warning_count": 0,
+      "warning_count": 1,
       "requires_confirmation": true,
       "human_reviewed": false
     },

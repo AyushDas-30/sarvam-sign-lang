@@ -42,6 +42,7 @@ from src.vision.metadata import (  # noqa: E402
     load_recordings_metadata,
     validate_ready_for_training,
 )
+from src.vision.extractor import DETECTOR_INPUT_CONTRACT
 from src.vision.recorder import inspect_feature_sample, load_feature_npz, save_feature_npz  # noqa: E402
 
 
@@ -101,6 +102,8 @@ def _validated_sample(rec: RecordingMetadata, landmarks_dir: Path):
     if not path.is_relative_to(root):
         raise ValueError("Feature path escapes dataset")
     sample = load_feature_npz(path)
+    if not rec.synthetic and sample["detector_input"] != DETECTOR_INPUT_CONTRACT:
+        raise ValueError("Unverified detector orientation: re-extract all indexed raw videos before training.")
     for field in ("clip_id", "recording_id", "signer_id", "session_id", "label", "synthetic", "feature_version"):
         if sample[field] != getattr(rec, field):
             raise ValueError(f"Feature metadata mismatch: {field}")

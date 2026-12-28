@@ -21,6 +21,7 @@ from typing import Any, Callable, Optional
 
 from src.ml.bundle import IncompatibleBundleError, ModelBundle, load_model_bundle
 from src.ml.decision import DecisionEvent, GestureDecisionEngine
+from src.vision.extractor import process_camera_frame
 from src.vision.features import (
     WINDOW_STEPS,
     RawFrameLandmarks,
@@ -502,11 +503,7 @@ class LiveVisionRunner:
             frame, elapsed = item
             loop_start = self._clock()
             try:
-                # Match the pilot recorder; feature normalization reverses the mirror.
-                if self.config.mirrored_preview:
-                    import cv2
-                    frame = cv2.flip(frame, 1)
-                landmarks = self._extractor.process_bgr(frame, elapsed, mirrored=self.config.mirrored_preview)
+                landmarks = process_camera_frame(self._extractor, frame, elapsed)
                 payload, ev = self.process_landmarks(landmarks)
                 if ev.event_type != "none" or (self.stats.windows_inferred % 5 == 0):
                     self._emit(payload)

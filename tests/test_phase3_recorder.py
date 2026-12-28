@@ -1,4 +1,4 @@
-"""Unit tests for recorder backend fallback, unflipped extraction, and read-failure guards."""
+"""Unit tests for recorder backend fallback, canonical detector extraction, and read-failure guards."""
 
 from __future__ import annotations
 
@@ -109,9 +109,11 @@ def test_open_camera_stream_falls_back_when_first_backend_opens_but_fails_read(
     assert cap.released is False
 
 
-def test_record_clip_uses_unflipped_frame_for_mediapipe_and_keeps_shared_cap_open(
+@pytest.mark.parametrize("mirrored_preview", [True, False])
+def test_record_clip_uses_canonical_detector_frame_and_keeps_shared_cap_open(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    mirrored_preview: bool,
 ) -> None:
     # Left half is value 10, right half is value 200 so flipping is immediately detectable.
     frame = np.zeros((48, 64, 3), dtype=np.uint8)
@@ -149,17 +151,17 @@ def test_record_clip_uses_unflipped_frame_for_mediapipe_and_keeps_shared_cap_ope
         landmarks_dir=tmp_path / "landmarks",
         duration_seconds=0.15,
         warmup_seconds=0.0,
-        mirrored_preview=True,
+        mirrored_preview=mirrored_preview,
         training_consent_recorded=True,
         show_preview=False,
         cap=shared_cap,
     )
 
     assert len(seen_calls) >= 1
-    assert all(px == 10 and mirrored is False for px, mirrored in seen_calls)
+    assert all(px == 200 and mirrored is True for px, mirrored in seen_calls)
     assert shared_cap.released is False
     assert (tmp_path / "landmarks" / f"{meta.clip_id}.npz").is_file()
-    assert meta.mirrored_preview is True
+    assert meta.mirrored_preview is mirrored_preview
     assert result.features.shape == (30, 142)
 
 

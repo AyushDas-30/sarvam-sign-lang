@@ -26,6 +26,8 @@ class DraftRecord:
     target_lang: str
     warnings: list[str]
     unsupported_concepts: list[str]
+    review_required: bool = False
+    manually_reviewed: bool = False
     requires_confirmation: bool = True
     cache_hit: bool = False
     mode: str = "mock"

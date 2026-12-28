@@ -550,18 +550,18 @@ def test_t12_session_isolation_and_audio_cache_keys(tmp_path: Path) -> None:
     ).json()
     assert sp1_alt["cache_hit"] is False
 
-    # Edited text misses cache.
-    sp1_edit = client.post(
-        "/speak",
-        json={
-            "session_id": "s1",
-            "draft_id": d1["draft_id"],
-            "revision": d1["revision"],
-            "confirmed": True,
-            "voice": "subhashree_or_customer",
-            "override_text": "ମୋତେ ଜରୁରୀ ସାହାଯ୍ୟ ଦରକାର।",
-        },
-    ).json()
+    # Edited text must be reviewed, and a new approved text misses the cache.
+    edited_text = "\u0b2e\u0b4b\u0b24\u0b47 \u0b1c\u0b30\u0b41\u0b30\u0b40 \u0b38\u0b3e\u0b39\u0b3e\u0b2f\u0b4d\u0b5f \u0b26\u0b30\u0b15\u0b3e\u0b30\u0964"
+    base = {"session_id": "s1", "draft_id": d1["draft_id"], "revision": d1["revision"]}
+    blocked = client.post("/speak", json={**base, "confirmed": True, "override_text": edited_text})
+    assert blocked.status_code == 400
+    assert blocked.json()["error"] == "meaning_review_required"
+    reviewed = client.post("/draft/review", json={**base, "meaning_confirmed": True,
+        "source_sentence": d1["source_sentence"], "translated_text": edited_text})
+    assert reviewed.status_code == 200
+    new = reviewed.json()
+    sp1_edit = client.post("/speak", json={"session_id": "s1", "draft_id": new["draft_id"],
+        "revision": new["revision"], "confirmed": True, "voice": "subhashree_or_customer"}).json()
     assert sp1_edit["cache_hit"] is False
 
     # Session s2 must NOT reuse s1's audio cache!
@@ -707,6 +707,8 @@ def test_live_sdk_adapter_signatures_and_bounded_retries(tmp_path: Path) -> None
     assert calls[1][1]["model"] == "mayura:v1"
     assert calls[2][1]["language_code"] == "od-IN"
     assert calls[2][1]["output_audio_codec"] == "wav"
+    assert calls[2][1]["model"] == "bulbul:v4-flash"
+    assert calls[2][1]["speaker"] == "subhashree_or_customer"
     assert calls[3][1]["model"] == "saaras:v4"
     assert calls[3][1]["mode"] == "transcribe"
 
@@ -728,3 +730,47 @@ def test_live_sdk_adapter_signatures_and_bounded_retries(tmp_path: Path) -> None
     with pytest.raises(Exception):
         svc._run_with_bounded_retry("draft", _always_401, allow_retry=True)
     assert attempts["401"] == 1  # Zero retries on auth error!
+
+
+@pytest.mark.parametrize("override_text", [None, "I need help."])
+def test_unknown_token_blocks_confirmed_speech(tmp_path, monkeypatch, override_text):
+    pipe = ConversationPipeline(_make_settings(tmp_path))
+    draft = pipe.create_draft(session_id="unknown", glosses=["I", "UNKNOWN", "HELP"], target_lang="en-IN")
+    def unexpected_tts(*args, **kwargs):
+        pytest.fail("Unknown sign must not reach the TTS provider")
+    monkeypatch.setattr(pipe.sarvam, "synthesize_speech", unexpected_tts)
+    from src.sarvam.errors import UnsupportedOptionError
+    with pytest.raises(UnsupportedOptionError) as err:
+        pipe.speak_confirmed_draft(session_id="unknown", draft_id=draft["draft_id"],
+            revision=draft["revision"], confirmed=True, override_text=override_text)
+    assert err.value.code == "unknown_token"
+
+
+@pytest.mark.parametrize("finish_reason,choice_missing,expected_code", [
+    ("length", False, "draft_truncated"),
+    ("stop", True, "malformed_response"),
+])
+def test_live_draft_rejects_incomplete_provider_response(tmp_path, finish_reason, choice_missing, expected_code):
+    calls = []
+    def completions(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(choices=[] if choice_missing else [
+            SimpleNamespace(finish_reason=finish_reason, message=SimpleNamespace(content='{"sentence":"unfinished'))
+        ])
+    sdk = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+    svc = SarvamService(_make_settings(tmp_path, mock_sarvam=False, sarvam_api_key="fake-unit-key"), sdk_client=sdk)
+    from src.sarvam.errors import MalformedResponseError
+    with pytest.raises(MalformedResponseError) as err:
+        svc.draft_sentence(["WHERE", "LIBRARY"])
+    assert err.value.code == expected_code
+    assert len(calls) == 1
+    assert calls[0]["max_tokens"] == 384
+    assert svc.usage_log[-1].status == expected_code
+
+
+def test_unknown_marker_is_unsupported_even_when_provider_omits_it():
+    raw = json.dumps({"sentence": "Unknown.", "glosses": ["UNKNOWN"], "unsupported_concepts": [],
+                      "requires_confirmation": True, "ambiguity_warnings": []})
+    parsed, warnings = validate_draft_output(raw, ["UNKNOWN"])
+    assert "UNKNOWN" in parsed.unsupported_concepts
+    assert any("Unknown sign token" in warning for warning in warnings)

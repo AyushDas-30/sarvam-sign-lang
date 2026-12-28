@@ -35,6 +35,15 @@ class SessionEditRequest(BaseModel):
     target_lang: Optional[str] = None
 
 
+class DraftReviewRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=128)
+    draft_id: str = Field(min_length=1, max_length=128)
+    revision: int
+    source_sentence: str = Field(min_length=1, max_length=500)
+    translated_text: str = Field(min_length=1, max_length=500)
+    meaning_confirmed: bool = False
+
+
 class SpeakRequest(BaseModel):
     session_id: str = Field(min_length=1, max_length=128)
     draft_id: str = Field(min_length=1, max_length=128)
@@ -156,6 +165,10 @@ def create_app(
             formal=req.formal,
             request_revision=req.request_revision,
         )
+
+    @app.post("/draft/review")
+    def review_draft(req: DraftReviewRequest) -> dict[str, object]:
+        return pipeline.review_draft(**req.model_dump())
 
     @app.post("/speak")
     def speak(req: SpeakRequest) -> dict[str, object]:

@@ -202,3 +202,107 @@ Measured results, phase status, and blockers. Dates in IST. Leave unmeasured val
     - **Per-class F1 / recall:** `NEED` `0.9412` (`8/8`), `I` `0.8421` (`8/9`, jumped from `1/9`), `HELP` `0.7000` (`7/8`), `YES` `0.6316` (`6/10`), `NO` `0.4000` (`3/7`).
     - `holdout_quality_gate`: `26/50` (`0.52`, up from `0.40`).
 - **Remaining limitation (disclose honestly in README/demo):** single signer only (`unseen_signer_eval_available: false`); `NO` vs `YES` remains the main confusion (`2` `NO`→`YES`, `2` `YES`→`NO`).
+
+## 28 Dec 2026 | First live Sarvam draft verification
+
+- User-run VS Code smoke command: `.\.venv\Scripts\python.exe scripts/smoke_conversation.py --live --lang en-IN --draft-only --no-retries`.
+- Screenshot evidence: `sarvam-105b-conversations` returned `I need help.` for `I NEED HELP`; no warnings; `mode=live`, `status=ok`, `cache_hit=false`, **2430.26 ms**. English-to-English translation bypassed; no real translation, TTS or STT was tested in this run. Session closed successfully. One successful uncached draft service event with retries disabled.
+- Starting Indus balance: 1,100 credits; ending balance and billed units not yet verified. T07 and T08 remain partial.
+
+
+## 28 Dec 2026 | Multilingual translation and Bulbul diagnosis
+
+- Real user-run smoke results (12:09 IST): Odia draft 1438.69 ms, Mayura translation 765.63 ms, TTS failure 140.64 ms; Hindi draft 1203.60 ms, Mayura translation 732.84 ms, TTS failure 136.81 ms. Both drafts and translations succeeded without warnings; no WAV files were produced. Failed-call billing and ending credits remain unverified.
+- Confirmed contract mismatch: `bulbul:v4-flash` requires persona IDs; the previous adapter submitted the bare v3 voice alias `shubh`. Official reference: https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/how-to/change-the-speaker-voice. Map the existing UI aliases to SDK-listed v4 IDs (`shubh_enhi_companion`, `priya_hi_recovery`, `rahul_hi_conversational`, `kavya_hi_conversational`); v3 names remain unchanged when using v3. Safe TTS HTTP 400/422 errors now identify request rejection without exposing secrets or conversation content.
+- 32 targeted regression/acceptance tests passed; the corrected v4 request still needs a live retest in the user's local terminal. `--tts-only --tts-text` isolates TTS and `--tts-output` writes a private local WAV for listening. T08 stays partial until real audio playback is confirmed.
+
+
+**28 Dec follow-up:** Ayush confirmed fixed Bulbul v4 Odia and Hindi audio works. Both private WAV files independently inspected: mono 16-bit PCM at 22,050 Hz, Odia 2.88 s (127,052 bytes), Hindi 1.52 s (67,076 bytes). No successful cloud TTS timing captured yet; human speech STT, English TTS, full golden-case human review and ending credits remain pending. The new `--stt-only` smoke stage supports an isolated call with the generated WAVs; synthetic loopback is not human-speech accuracy evidence.
+
+
+### 28 Dec | All four core APIs live smoke results
+
+User terminal screenshot (13:15 IST) confirms corrected Bulbul and Saaras loopback. Successful uncached service latencies (ms):
+
+| Service | Odia | Hindi |
+|---|---:|---:|
+| Sarvam 105B draft | 1438.69 | 1203.60 |
+| Mayura translation | 765.63 | 732.84 |
+| Bulbul v4 Flash TTS (corrected persona) | 2236.52 | 1675.07 |
+| Saaras v4 STT (generated speech) | 1908.79 | 1382.13 |
+
+English draft: 2430.26 ms. There are nine observed successful live service events and two earlier TTS failures, with no automatic retries in these runs; provider billing is not inferred from event counts. English translation bypass and failed managed SDK initialization are not live calls. Ending Indus balance pending. User confirmed TTS playback; no real human STT, complete fluent golden-case review, English TTS or alternate voice listening yet. T07/T08 remain partially verified. New local `scripts/record_reply.py` records consented human WAVs privately for this next test; physical microphone not yet tested.
+
+
+**28 Dec 13:19 IST | Real Odia human speech:** Ayush recorded an eight-second consented sample via Headset Microphone (Realtek); live `saaras:v4` transcription returned `od-IN`, status `ok`, no cache hit, latency **2005.00 ms**; input 705,644 bytes. The screenshot visibly preserves room number **204**. Exact Odia wording has not been independently reviewed. This is real human speech evidence (not a TTS loopback); Hindi and English human samples are pending. Total observed successful live service events for this test sequence: ten. Ending Indus balance remains pending.
+
+
+**28 Dec 13:21 IST | Human STT in all three target languages:** Hindi and English user-run `saaras:v4` smoke tests passed, uncached, status `ok`. Hindi **1963.50 ms**, English **3013.24 ms**, both 8 s / 705,644 bytes and room number **204** preserved. English caption: `Please go to room number 204, you will get help there.` Together with Odia (2005.00 ms), this establishes three individual human-speech smoke results, not population-level accuracy. Hindi/Odia exact wording should be reviewed by a fluent speaker. Total observed successful live service events: twelve; final balance unmeasured.
+
+
+## 28 Dec | Combined teammate and Ayush integration
+
+- Integrated the exact remote `main` changes from `ce53899a9c72ad8f32471289ae0d9e14059e6bea` into the local working files without overwriting the private dataset, `.env`, or model bundle. Both API evidence histories remain above. Remote model report `0.4.0-s01` records teammate measurements; local `models/current` remains `0.2.0-s01-local` until an authorized private handoff.
+- Unified on the teammate's explicit language-specific Bulbul v4 Flash persona IDs; the capabilities and validation now also select a compatible v3 allowlist when the optional v3 model is configured. Retained safe SDK/HTTP failure handling, isolated smoke stages, private reply recorder and golden-case worksheet. Frontend tests reflect the actual v4 voice IDs.
+- Managed Git metadata was read-only during the file merge; Ayush successfully synchronized local HEAD to `ce53899` in the normal terminal afterward. Integrated changes remain uncommitted and unpushed.
+
+Combined regression verification: **87/87 pytest**, **16/16 Vitest**, TypeScript typecheck and production build all passed. This is a working-tree integration test, not a fresh run on the teammate's private 0.4.0 bundle. Live retest of final persona configuration remains pending; Git HEAD is synchronized.
+
+
+## 28 Dec | Post-integration software audit
+
+92 backend tests and 17 frontend tests passed; TypeScript and Vite production build passed. Camera recording, indexed MP4 extraction and live inference now use the same mirrored_raw_v1 detector input independent of preview. Raw video remains unflipped. Six real archived clips decoded successfully (two accepted, four low-evidence rejected); no new model accuracy was measured. Unknown-sign drafts cannot trigger TTS even with confirmation or text override. The UI blocks its button and keyboard shortcut. The repository audit found zero matching secrets, forbidden tracked artifacts, metadata emails, committed .env files or broken tracked Markdown links (101 tracked files; four new nonignored files separately scanned). Existing private model and teammate reports have not been overwritten. New real training requires fully re-extracted canonical features. Model handoff/evaluation, actual webcam/browser rehearsal, final live round-trip checks, credits, and human review remain pending.
+
+
+## 28 Dec 15:22 IST | Integrated live Odia round trip
+
+User's VS Code terminal screenshot confirms successful uncached end-to-end CLI run with the final integrated configuration and consented human Odia sample. Draft: I need help. No warnings. Sarvam 105B conversation 1756.17 ms; Mayura v1 translation 832.80 ms; Bulbul v4 Flash TTS (subhashree_or_customer) 686.11 ms; Saaras v4 STT 819.61 ms. Total measured cloud service latency 4094.69 ms (not wall-clock duration). Caption preserves room number 204; exact Odia wording still requires fluent review. Manifest-only lookup 0.01 ms returned zero verified clips and deliberately used caption-only fallback. Session closed, draft cleared and devices released; camera not involved. Audio generated but playback was not verified in this particular run. Hindi and English integrated live runs, human golden review, credits and browser/hardware rehearsal remain pending.
+
+
+## 28 Dec 15:25 IST | Integrated live Hindi and English round trips
+
+User's VS Code screenshot confirms both live CLI runs succeeded with the final integrated persona configuration, no warnings, no cache hits and no automatic retries. All three target languages have now passed an integrated CLI smoke run with consented human reply audio.
+
+| Service latency (ms) | Odia | Hindi | English |
+|---|---:|---:|---:|
+| Sarvam 105B draft | 1756.17 | 1189.11 | 997.64 |
+| Mayura v1 translation | 832.80 | 736.10 | 0.00 (bypassed) |
+| Bulbul v4 Flash TTS | 686.11 | 630.94 | 487.43 |
+| Saaras v4 STT | 819.61 | 932.79 | 1030.93 |
+| Total measured cloud service latency | 4094.69 | 3488.94 | 2516.00 |
+
+Hindi speaker shubh_hi_customer and English speaker shubh_en_narration successfully generated audio. Both captions preserved room number 204; English caption: Please go to room number 204, you will get help there. Both sessions closed with drafts cleared and devices released, no physical camera involved. Zero verified clips matched; caption-only fallback worked. English-to-English translation appropriately bypassed. Successful synthesis does not establish listening quality; English playback and fluent Hindi/Odia review remain pending. These are individual smoke runs, not aggregate latency or accuracy benchmarks. Golden-case human review, credit balance, product feedback and physical browser rehearsal remain open.
+
+
+## 28 Dec 15:28 IST | First live golden-case batch
+
+All 20 cases attempted with no retries: 15 returned schema-valid responses (75% response completion), 5 rejected as malformed JSON (G04, G10, G12, G19, G20). No case marked human-approved. JSON errors were unterminated strings or missing comma delimiters; the 128-token generation limit is a likely contributing cause, not confirmed by provider finish metadata in that run. The private original worksheet remains unchanged.
+
+Source-meaning spot check: G05 changed document identifier 2 into the verb phrase "form two"; G07 addressed Aarav instead of introducing the speaker; G08 changed the scope of negation from food only to both food and water; G11 was incomplete, G13 was fragmentary and G14 changed a question into a statement. G18 had UNKNOWN warning but provider omitted it from unsupported concepts; the backend already blocks speech for UNKNOWN. These issues are not captured by response completion or simple keyword checks.
+
+Mitigation: draft-v1.1 uses a bounded 384-token allowance, concise ambiguity warnings, stronger preservation of numeric identifiers, names, role direction, negation scope and questions. Provider length-truncated or missing-choice responses are rejected explicitly without automatic retry; strict schema and token echo checks remain. UNKNOWN is now deterministically added to unsupported concepts. No golden answers are hard-coded. The new prompt needs live regression; do not mark the original 5 errors or meaning failures fixed until retested. First rerun the affected subset on a new private worksheet after confirming remaining credits, then review the full 20-case suite under the final prompt. Keep fluent human review separate from assistant analysis.
+
+Post-mitigation backend verification: 95/95 pytest passed, including provider truncation, empty choices, and deterministic UNKNOWN validation. Live v1.1 outcomes still pending.
+
+
+## 28 Dec 15:32 IST | Targeted live regression (draft-v1.1)
+
+All 12 selected cases returned valid responses (12/12) with zero automatic retries; all five previously malformed cases (G04, G10, G12, G19, G20) returned successfully. Combined across original and retest, all 20 case IDs have produced a valid response at least once, but only 12 were exercised with the final prompt. This is response completion, not semantic accuracy.
+
+Source-meaning inspection: G05 now preserves form number 2; G08 now preserves the intended food/water contrast; G12 preserves name and number; G18 explicitly lists UNKNOWN as unsupported and the existing speech guard remains. G07 still treats Aarav as an addressee rather than introducing the signer, G11 remains fragmentary, G14 remains a statement rather than a request; G04/G13/G19 are also awkward or fragmentary, and G10/G20 need contextual review. Ambiguity warnings are present. No case has been independently human-approved. Do not describe this as 100% semantic accuracy. User confirmation and manual correction remain necessary.
+
+Next: run the eight previously unaffected cases under the final prompt (G01 G02 G03 G06 G09 G15 G16 G17) using a separate private worksheet; then fluent reviewers assess the two final-prompt worksheets. Original and retest evidence retained.
+
+
+## 28 Dec 15:34 IST | Final-prompt golden-case coverage complete
+
+The remaining 8/8 cases returned valid responses in the user terminal, completing all 20/20 cases under draft-v1.1 (12-case retest plus 8-case final batch); zero malformed responses and no automatic retries. The combined worksheet confirms 34 successful uncached cloud service events. This is 100% response completion for this single suite, not semantic accuracy. G09 dropped the explicit YES acknowledgment; G15 retained role direction but not expected future tense; G16 and G17 produced appropriate ambiguity/contradiction warnings. Existing G07/G11/G14 and fragmentary cases still require meaning review. Assistant consolidated source-sentence observations in the ignored private worksheet data/private/golden_live_combined_human_review.md, retaining all original results. Independent human review remains 0/20; no semantic pass rate claimed. Ending credit balance, English audio playback, product feedback and physical browser/camera rehearsal remain pending.
+
+## 28 Dec | Meaning-review safeguards implemented
+
+- [x] Editable English source and selected-language translation; any edit or warning locks speaking, replay and the confirmed-text display. A separate explicit meaning-review confirmation saves a new current draft; it never triggers audio. UNKNOWN must be replaced, and stale or cross-session drafts and changed direct speech overrides are rejected server-side.
+- [x] Local conservative rules protect exact numeric identifiers (including leading zeros and Indic digits), recognizable negation/contrasts, likely English names and self-introduction, explicit YES, question cues and invented age. Hindi gender-marked wording generates an advisory. Every AI warning requires review; legitimate phrasing may sometimes need clarification. The rules are not a multilingual semantic verifier and cannot guarantee translated name/role/tense fidelity. A fluent person must review both texts; edited English is not automatically retranslated.
+- [x] Offline replay of the original, saved final-prompt responses: all 20/20 would be speech-locked pending review; four (G07, G08, G09, G20) trigger concrete local correction requirements; G18 also remains unconditionally blocked until UNKNOWN is replaced. G15 gets a gender advisory. This is a replay of previous outputs, not new live validation or a semantic accuracy score. No new Sarvam requests were made. Private replay evidence: `data/private/golden_meaning_gate_replay.json`.
+- [x] Verification: 103/103 backend tests, 18/18 frontend tests, TypeScript typecheck and production build passed. Regression tests check the new restrictions, confirmation sequence, keyboard guard and stale/cross-session safety.
+- [ ] Independent fluent review of the 20 cases and corrected translations. Rehearse actual browser correction and speech in all three languages with a real API key kept locally. Verify English audio listening. Do not claim all translation errors are fixed or semantic accuracy is 100%.
+- [ ] Teammate model handoff, unseen-signer evaluation and actual webcam/browser accessibility/teardown, clean checkout, final evidence and submission remain outstanding. No commit or push performed.

@@ -4,7 +4,7 @@
 
 SignSetu is a limited-vocabulary, two-way communication assistant for a college help desk. A Deaf student selects (or, in Phases 3–5, signs) deliberate isolated glosses, reviews and confirms the proposed sentence in English, Hindi, or Odia, and plays speech output via Bulbul. The staff member's spoken reply is transcribed via Saaras as a full caption first, then mapped strictly to rights-cleared local sign clips when available.
 
-> **Current local status (27 Dec 2026):** The pipeline is verified in mock and offline modes. A private real S01 pilot model (five signs) was trained from 161 indexed videos and installed locally in ignored `models/current/`. A fresh checkout requires the privately authorized dataset or model bundle. Correct acceptance after both quality and classifier gates is 15/50 (30%); 8 of 42 usable test clips received a wrong accepted label. Review and manual correction remain essential. No unseen-signer or final background test, no verified public clips, and no live API/hardware pass yet. For live Sarvam, set `SARVAM_API_KEY`, `MOCK_SARVAM=false`, and `OFFLINE_DEMO_MODE=false` in local `.env`.
+> **Current status (28 Dec 2026):** Mock/offline software checks pass. Live CLI draft generation, Hindi/Odia translation, speech synthesis and human microphone transcription passed in English, Hindi and Odia before the meaning-review guard was added. All 20 final-prompt golden cases returned valid responses; independent meaning review is still pending. English playback listening and a live browser rehearsal remain pending. The teammate's reported private model `0.4.0-s01` uses 244 videos (180 accepted): 26/42 usable positives accepted correctly and 11/12 background samples rejected; one signer only. The older local `0.2.0-s01-local` bundle remains installed on Ayush's laptop; the newer bundle has not been reproduced here. Recognition is limited to five signs and requires manual review. No public verified sign clips. For live Sarvam, set `SARVAM_API_KEY`, `MOCK_SARVAM=false`, and `OFFLINE_DEMO_MODE=false` in local `.env`.
 
 ## Architecture
 
@@ -12,7 +12,7 @@ SignSetu is a limited-vocabulary, two-way communication assistant for a college 
 - **Local service (Phase 1, 2 & 5):** FastAPI bound to `127.0.0.1:8000` (`src/app/main.py`)
 - **Vision & ML (Phase 3–5):** OpenCV + MediaPipe Tasks (`hand_landmarker.task` + `pose_landmarker_lite.task` in gitignored `models/mediapipe/`) + shared `(30, 142)` feature contract + balanced Random Forest (`scikit-learn`) + `GestureDecisionEngine` (`Idle → Candidate → Accepted → Release`)
 - **Sarvam boundary (`src/sarvam/`):**
-  - **Drafting & concept mapping:** `sarvam-105b-conversations` (`chat.completions`, JSON mode, bounded 128-token draft budget)
+  - **Drafting & concept mapping:** `sarvam-105b-conversations` (`chat.completions`, JSON mode, bounded 384-token draft budget)
   - **Translation:** `mayura:v1` (optional formal mode via `sarvam-translate:v1`; bypassed for `en-IN` → `en-IN`)
   - **Text-to-speech:** `bulbul:v4-flash` (strict language/voice allowlist, WAV output)
   - **Speech-to-text:** `saaras:v4` (default `transcribe` mode, validated PCM WAV input)
@@ -23,7 +23,7 @@ SignSetu is a limited-vocabulary, two-way communication assistant for a college 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
 Keep `.env` local (it is gitignored). To run live Sarvam calls, set `SARVAM_API_KEY` and `MOCK_SARVAM=false` in `.env`.
@@ -63,6 +63,16 @@ npm --prefix frontend run dev
 
 Open `http://127.0.0.1:5173` once both services are running.
 
+## Meaning review before speech
+
+1. Select the intended sign tokens and choose the output language. Click **Review & Draft**.
+2. Read the English sentence and target-language text. If warnings appear, or either text changes, Confirm & Speak is locked. UNKNOWN must be replaced in the token buffer.
+3. Correct both texts or clarify the tokens/context and regenerate. A fluent reviewer must verify translations the signer cannot evaluate. If editing English in a non-English turn, update the translation too; the app does not automatically retranslate edited text.
+4. Check the explicit meaning-review confirmation and select **Save reviewed message**. The server checks exact numeric identifiers, recognizable polarity and clause scope, likely English names, and a few other observable cues. A successful save replaces the prior draft; it never generates sound.
+5. Select **Confirm & Speak** separately. These limited checks and user confirmation reduce unintended speech but do not prove semantic accuracy, especially across languages. Ambiguous drafts require clarification. Some legitimate phrasing may be conservatively blocked; revise the tokens or use clearer clauses.
+
+The CLI full-conversation smoke can now stop at speech when meaning review is required. Use `--draft-only` for inspecting generated drafts, and the browser for correction and confirmation. `--tts-text` in isolated TTS tests is for explicitly supplied test text, not an automatic workaround.
+
 ## Service Contracts
 
 | Endpoint | Purpose |
@@ -72,7 +82,8 @@ Open `http://127.0.0.1:5173` once both services are running.
 | `GET /offline-examples` | Explicitly labeled curated offline examples |
 | `POST /session/edit` | Update tokens/language, bump revision, invalidate prior drafts |
 | `POST /draft` | Draft sentence + translation with schema, polarity, name, number checks |
-| `POST /speak` | Speak **only** an explicitly confirmed, current-revision draft owned by the session |
+| `POST /draft/review` | Save explicitly human-verified English and target texts; check factual mismatches and invalidate the previous draft |
+| `POST /speak` | Speak **only** an explicitly confirmed, current-revision draft owned by the session, with no unresolved review requirement |
 | `POST /caption` | Validate PCM WAV (rejects silence/spoofed MIME/renamed WebM) and transcribe |
 | `POST /concepts` | Map caption strictly to rights-cleared local clips in `assets/sign_cards/manifest.json` |
 | `GET /sign-clips/{clip_id}` | Serve **only** rights-cleared, local manifest-listed sign clips (blocks path traversal) |
@@ -104,7 +115,7 @@ the local MediaPipe task files. Run a small check first, then the full batch.
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/extract_video_landmarks.py --sample-per-label 1 --landmarks-dir data/landmarks/step2_smoke
-.\.venv\Scripts\python.exe scripts/extract_video_landmarks.py
+.\.venv\Scripts\python.exe scripts/extract_video_landmarks.py --landmarks-dir data/landmarks/canonical
 ```
 
 The output uses the existing `(30, 142)` feature contract and metadata IDs.
@@ -119,12 +130,12 @@ Neither videos nor generated landmarks belong in Git.
 
 ### Local pilot training and evaluation
 
-After extracting all features, run the following. Dataset preparation returns
+After extracting all features, run the following. All real features must have the new mirrored_raw_v1 detector-input marker; older arrays are intentionally rejected. Re-extract the entire consented index rather than mixing old and new features. Keep existing bundles and reports untouched while evaluating a candidate. Dataset preparation returns
 nonzero when individual clips are rejected; inspect the report before training.
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/prepare_dataset.py
-.\.venv\Scripts\python.exe scripts/train_baseline.py --bundle-version 0.2.0-s01-local
+.\.venv\Scripts\python.exe scripts/prepare_dataset.py --landmarks-dir data/landmarks/canonical --out-splits data/private/canonical_splits.json --report data/private/canonical_dataset_report.json
+.\.venv\Scripts\python.exe scripts/train_baseline.py --landmarks-dir data/landmarks/canonical --bundle-dir models/current/candidate --report data/private/canonical_baseline_report.json --bundle-version 0.5.0-candidate
 ```
 
 A clean install uses `opencv-contrib-python` (required by MediaPipe), which
