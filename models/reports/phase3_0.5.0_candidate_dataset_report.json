@@ -1,0 +1,93 @@
+{
+  "report_type": "recorded_phase3_dataset",
+  "disclaimer": "Aggregate statistics for consented recordings. Raw media and consent forms stay private.",
+  "feature_version": "1.0.0",
+  "expected_shape": [
+    30,
+    142
+  ],
+  "total_input_records": 244,
+  "valid_records": 181,
+  "invalid_or_rejected_count": 63,
+  "all_samples_valid": false,
+  "split_summary": {
+    "strategy": "session_holdout_1signer",
+    "unseen_signer_eval_available": false,
+    "unseen_signer_note": "Unavailable \u2014 only one signer present; results reflect session holdout only.",
+    "splits": {
+      "train": {
+        "clip_count": 102,
+        "recording_count": 102,
+        "signers": [
+          "S01"
+        ],
+        "sessions": [
+          "S01:sess01"
+        ],
+        "class_counts": {
+          "BACKGROUND": 13,
+          "HELP": 18,
+          "I": 17,
+          "NEED": 14,
+          "NO": 18,
+          "YES": 22
+        }
+      },
+      "val": {
+        "clip_count": 25,
+        "recording_count": 25,
+        "signers": [
+          "S01"
+        ],
+        "sessions": [
+          "S01:sess01"
+        ],
+        "class_counts": {
+          "BACKGROUND": 3,
+          "HELP": 5,
+          "I": 4,
+          "NEED": 3,
+          "NO": 4,
+          "YES": 6
+        }
+      },
+      "test": {
+        "clip_count": 54,
+        "recording_count": 54,
+        "signers": [
+          "S01"
+        ],
+        "sessions": [
+          "S01:sess02"
+        ],
+        "class_counts": {
+          "BACKGROUND": 12,
+          "HELP": 8,
+          "I": 8,
+          "NEED": 9,
+          "NO": 7,
+          "YES": 10
+        }
+      }
+    },
+    "disjoint_checks": {
+      "zero_recording_leakage": true,
+      "overlapping_recordings": [],
+      "zero_test_signer_leakage": false,
+      "overlapping_test_signers": [
+        "S01"
+      ],
+      "val_signers_disjoint_from_train": false,
+      "overlapping_val_signers": [
+        "S01"
+      ]
+    },
+    "warnings": [
+      "Single signer 'S01' with 2 sessions: test uses session 'sess02'; validation holds out recording groups within the earlier session.",
+      "Unseen-signer performance is UNAVAILABLE with only one signer. Do not report this split as unseen-signer generalization."
+    ]
+  },
+  "invalid_reason_counts": {
+    "rejected_low_evidence": 63
+  }
+}
