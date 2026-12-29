@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
+from collections import deque
 from typing import Any, Callable, Optional
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
@@ -15,6 +17,7 @@ from src.pipeline.conversation import ConversationPipeline
 from src.sarvam.client import SarvamService
 from src.sarvam.config import Settings, load_settings
 from src.sarvam.errors import SarvamIntegrationError, AudioValidationError
+from src.sarvam.expansion_service import SarvamExpansionService
 from src.sarvam.offline import get_offline_example, list_offline_examples
 from src.sarvam.validators import load_clip_manifest
 from src.vision.live import LiveVisionConfig, LiveVisionRunner, VisionSessionManager, inspect_model_bundle_status
@@ -60,15 +63,27 @@ class ConceptRequest(BaseModel):
     vocabulary_version: Optional[str] = None
 
 
+class DocExplainRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=128)
+    target_lang: Optional[str] = None
+
+
+class FAQSearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=300)
+    top_k: int = Field(default=3, ge=1, le=5)
+    explain: bool = False
+
+
 def create_app(
     settings: Settings | None = None,
     sarvam: SarvamService | None = None,
     vision_runner_factory: Callable[..., LiveVisionRunner] | None = None,
     allow_synthetic_bundle: bool = False,
+    expansion: SarvamExpansionService | None = None,
 ) -> FastAPI:
     cfg = settings or load_settings()
     vision_manager = VisionSessionManager()
-    pipeline = ConversationPipeline(cfg, sarvam=sarvam, vision_manager=vision_manager)
+    pipeline = ConversationPipeline(cfg, sarvam=sarvam, vision_manager=vision_manager, expansion=expansion)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):
@@ -95,6 +110,9 @@ def create_app(
     app.state.settings = cfg
     app.state.pipeline = pipeline
     app.state.vision_manager = vision_manager
+    # Expansion live smoke is intentionally local-only until a deployment has real auth.
+    expansion_requests: deque[float] = deque()
+    expansion_inflight = 0
 
     app.add_middleware(
         CORSMiddleware,
@@ -106,14 +124,46 @@ def create_app(
 
     @app.middleware("http")
     async def check_local_origin(request: Request, call_next):
+        nonlocal expansion_inflight
         origin = request.headers.get("origin")
         if origin is not None and origin not in cfg.allowed_origins:
             return JSONResponse(status_code=403, content={"detail": "Origin not allowed"})
-        if request.url.path == "/caption":
+        path = request.url.path
+        expansion_route = path == "/dictate" or path.startswith("/documents/") or path == "/faq/search" or (path == "/draft" and cfg.enable_prism)
+        live_expansion = cfg.active_mode == "live" and expansion_route
+        if live_expansion:
+            local = {"localhost", "127.0.0.1", "::1"}
+            peer = request.client.host if request.client else None
+            if (peer not in local or request.url.hostname not in local or cfg.app_host not in local
+                    or any(h in request.headers for h in ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip"))
+                    or (origin is not None and origin not in {"http://localhost:5173", "http://127.0.0.1:5173"})):
+                return JSONResponse(status_code=403, content={"error": "live_expansion_local_only", "message": "Live expansion is restricted to local smoke tests until deployment access controls are configured."})
+        if path in ("/documents/parse", "/dictate") and request.method == "POST":
+            # Reject unbounded/chunked uploads before multipart parsing.
+            length = request.headers.get("content-length")
+            if not length or not length.isdecimal() or "transfer-encoding" in request.headers:
+                return JSONResponse(status_code=411, content={"error": "length_required", "message": "A bounded upload length is required."})
+        if path in ("/caption", "/dictate"):
             length = request.headers.get("content-length")
             if length and length.isdecimal() and int(length) > cfg.max_audio_bytes + 65536:
                 return JSONResponse(status_code=413, content={"error": "audio_too_large", "message": "Upload exceeds size limit."})
-        return await call_next(request)
+        if path == "/documents/parse":
+            length = request.headers.get("content-length")
+            if length and length.isdecimal() and int(length) > cfg.doc_ai_max_bytes + 65536:
+                return JSONResponse(status_code=413, content={"error": "document_too_large", "message": "PDF upload exceeds size limit."})
+        if not live_expansion:
+            return await call_next(request)
+        now = time.monotonic()
+        while expansion_requests and now - expansion_requests[0] >= 60:
+            expansion_requests.popleft()
+        if expansion_inflight >= 2 or len(expansion_requests) >= 20:
+            return JSONResponse(status_code=429, content={"error": "expansion_budget", "message": "Local expansion request budget reached. Retry later."})
+        expansion_requests.append(now)
+        expansion_inflight += 1
+        try:
+            return await call_next(request)
+        finally:
+            expansion_inflight -= 1
 
     @app.exception_handler(SarvamIntegrationError)
     async def sarvam_error_handler(_request, exc: SarvamIntegrationError):  # type: ignore[no-untyped-def]
@@ -213,6 +263,114 @@ def create_app(
         return pipeline.lookup_concepts(
             caption=req.caption,
             vocabulary_version=req.vocabulary_version,
+        ).model_dump()
+
+    @app.post("/dictate")
+    async def dictate(
+        audio: UploadFile = File(...),
+        session_id: str = Form("default-session"),
+        language_code: str = Form("en-IN"),
+        mode: str = Form("transcribe"),
+        consent_external_processing: bool = Form(False),
+    ) -> dict[str, object]:
+        try:
+            if cfg.active_mode == "live" and cfg.enable_dictate and not consent_external_processing:
+                raise SarvamIntegrationError(
+                    "Explicit consent is required before sending audio to Dictate.",
+                    code="consent_required", http_status=400,
+                    recovery_action="Confirm Dictate processing consent or use a typed reply.",
+                )
+            audio_bytes = await audio.read(cfg.max_audio_bytes + 1)
+        finally:
+            await audio.close()
+        if len(audio_bytes) > cfg.max_audio_bytes:
+            raise AudioValidationError("Audio exceeds the configured upload limit.", code="audio_too_large")
+        result = await asyncio.to_thread(
+            pipeline.dictate_audio,
+            session_id=session_id,
+            audio_bytes=audio_bytes,
+            content_type=audio.content_type,
+            language_code=language_code,
+            mode=mode,
+        )
+        return result.model_dump()
+
+    @app.post("/documents/parse")
+    async def parse_document(
+        document: UploadFile = File(...),
+        session_id: str = Form("default-session"),
+        language: str = Form("en-IN"),
+        consent_external_processing: bool = Form(False),
+        request_id: Optional[str] = Form(None, max_length=128),
+    ) -> dict[str, object]:
+        try:
+            pdf_bytes = await document.read(cfg.doc_ai_max_bytes + 1)
+        finally:
+            await document.close()
+        if len(pdf_bytes) > cfg.doc_ai_max_bytes:
+            raise SarvamIntegrationError(
+                "PDF exceeds the configured upload limit.",
+                code="document_too_large",
+                http_status=413,
+                recovery_action="Upload a smaller public notice PDF.",
+            )
+        result = await asyncio.to_thread(
+            pipeline.parse_document,
+            session_id=session_id,
+            pdf_bytes=pdf_bytes,
+            filename=document.filename or "notice.pdf",
+            content_type=document.content_type,
+            language=language,
+            consent_external_processing=consent_external_processing,
+            request_id=request_id,
+        )
+        return result.model_dump()
+
+    @app.get("/documents/{job_id}")
+    def get_document(
+        job_id: str,
+        session_id: Optional[str] = Query(default=None),
+        x_session_id: Optional[str] = Header(default=None),
+    ) -> dict[str, object]:
+        sid = session_id or x_session_id
+        if not sid:
+            raise HTTPException(status_code=400, detail="session_id is required.")
+        job = pipeline.get_document_job(session_id=sid, job_id=job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Document job not found for this session.")
+        return job.model_dump()
+
+    @app.delete("/documents/{job_id}")
+    def delete_document(
+        job_id: str,
+        session_id: Optional[str] = Query(default=None),
+        x_session_id: Optional[str] = Header(default=None),
+    ) -> dict[str, object]:
+        sid = session_id or x_session_id
+        if not sid:
+            raise HTTPException(status_code=400, detail="session_id is required.")
+        removed = pipeline.delete_document_job(session_id=sid, job_id=job_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail="Document job not found for this session.")
+        return {"job_id": job_id, "session_id": sid, "cancelled": True, "removed": removed, "provider_cancellation_confirmed": False}
+
+    @app.post("/documents/{job_id}/explain")
+    def explain_document(job_id: str, req: DocExplainRequest) -> dict[str, object]:
+        result = pipeline.explain_document(
+            session_id=req.session_id,
+            job_id=job_id,
+            target_lang=req.target_lang,
+        )
+        if result is None:
+            raise HTTPException(status_code=404, detail="Document job not found for this session.")
+        return result.model_dump()
+
+    @app.post("/faq/search")
+    def faq_search(req: FAQSearchRequest) -> dict[str, object]:
+        return pipeline.search_faq(
+            query=req.query,
+            top_k=req.top_k,
+            explain=req.explain,
         ).model_dump()
 
     @app.get("/sign-clips/{clip_id}")

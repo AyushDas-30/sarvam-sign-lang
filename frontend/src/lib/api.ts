@@ -2,7 +2,11 @@ import type {
   ApiErrorPayload,
   CapabilitiesResponse,
   ConceptLookupResponse,
+  DictateResponse,
+  DocAIExplainResult,
+  DocAIJobResult,
   DraftResponse,
+  FAQSearchResult,
   OfflineExamplesResponse,
   SessionCloseResponse,
   SessionEditResponse,
@@ -219,6 +223,87 @@ export function createApiClient(baseUrl: string = DEFAULT_API_BASE) {
       signal?: AbortSignal,
     ) {
       return requestJson<ConceptLookupResponse>(`${root}/concepts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(params),
+        signal,
+      });
+    },
+
+    dictateAudio(
+      params: {
+        audioBlob: Blob;
+        filename: string;
+        session_id: string;
+        language_code: string;
+        mode: string;
+        consent_external_processing: boolean;
+      },
+      signal?: AbortSignal,
+    ) {
+      const form = new FormData();
+      form.append("audio", params.audioBlob, params.filename);
+      form.append("session_id", params.session_id);
+      form.append("language_code", params.language_code);
+      form.append("mode", params.mode);
+      form.append("consent_external_processing", String(params.consent_external_processing));
+      return requestJson<DictateResponse>(`${root}/dictate`, {
+        method: "POST",
+        body: form,
+        signal,
+      });
+    },
+
+    parseDocument(
+      params: {
+        file: File;
+        session_id: string;
+        language?: string;
+        request_id?: string;
+        consent_external_processing: boolean;
+      },
+      signal?: AbortSignal,
+    ) {
+      const form = new FormData();
+      form.append("document", params.file, params.file.name);
+      form.append("session_id", params.session_id);
+      form.append("language", params.language ?? "en-IN");
+      form.append("consent_external_processing", String(params.consent_external_processing));
+      if (params.request_id) form.append("request_id", params.request_id);
+      return requestJson<DocAIJobResult>(`${root}/documents/parse`, {
+        method: "POST",
+        body: form,
+        signal,
+      });
+    },
+
+    explainDocument(
+      params: { job_id: string; session_id: string; target_lang: string },
+      signal?: AbortSignal,
+    ) {
+      return requestJson<DocAIExplainResult>(
+        `${root}/documents/${encodeURIComponent(params.job_id)}/explain`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session_id: params.session_id, target_lang: params.target_lang }),
+          signal,
+        },
+      );
+    },
+
+    deleteDocument(jobId: string, sessionId: string) {
+      return requestJson<{ job_id: string; cancelled: boolean; removed: boolean }>(
+        `${root}/documents/${encodeURIComponent(jobId)}`,
+        { method: "DELETE", headers: { "X-Session-ID": sessionId } },
+      );
+    },
+
+    searchFaq(
+      params: { query: string; top_k?: number; explain?: boolean },
+      signal?: AbortSignal,
+    ) {
+      return requestJson<FAQSearchResult>(`${root}/faq/search`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(params),

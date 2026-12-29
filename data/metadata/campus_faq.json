@@ -1,0 +1,78 @@
+{
+  "dataset_version": "0.2.0-synthetic",
+  "disclaimer": "Synthetic, rights-cleared sample college help-desk FAQ for testing grounded retrieval. Replace with institution-approved content before real deployment.",
+  "entries": [
+    {
+      "id": "FAQ-01",
+      "title": "Help Desk Hours",
+      "category": "general",
+      "scope_terms": [["help desk", "helpdesk", "student support desk"], ["when", "open", "hours", "timing", "timings", "schedule", "close", "closing", "weekend", "holiday"]],
+      "question": "When is the student help desk open?",
+      "answer": "Sample policy: The student help desk operates Monday to Friday, 9:30 AM to 5:00 PM at Ground Floor Counter 2. It is closed on public holidays.",
+      "citation": "Synthetic Help Desk Handbook, Section 1.1"
+    },
+    {
+      "id": "FAQ-02",
+      "title": "Form Submission Location",
+      "category": "forms",
+      "scope_terms": [["form 2", "form two", "request form", "request forms", "academic office"], ["where", "submit", "submission", "location", "drop off", "hand in"]],
+      "question": "Where do I submit Form 2 or general request forms?",
+      "answer": "Sample policy: Submit completed Form 2 at Academic Office Room 204 between 10:00 AM and 4:00 PM with a receipt slip.",
+      "citation": "Synthetic Academic Office Guide, Section 2.3"
+    },
+    {
+      "id": "FAQ-03",
+      "title": "Exam Notice Updates",
+      "category": "exams",
+      "scope_terms": [["exam", "exams", "examination", "examinations"], ["notice", "notices", "rescheduled", "reschedule", "updates", "room change", "room changes"]],
+      "question": "Where can students check rescheduled exam notices?",
+      "answer": "Sample policy: Rescheduled exam dates and room changes are posted on the official Examination Cell notice board and uploaded as signed PDF notices.",
+      "citation": "Synthetic Examination Cell Policy, Section 3.1"
+    },
+    {
+      "id": "FAQ-04",
+      "title": "Accessibility & Sign Assistance",
+      "category": "accessibility",
+      "scope_terms": [["accessibility", "deaf", "hard of hearing", "sign language", "interpreter", "captioned"], ["support", "assistance", "available", "request", "arrange", "how", "where", "book"]],
+      "question": "What accessibility support is available for Deaf or hard-of-hearing students?",
+      "answer": "Sample policy: Students may use written requests, captioned kiosks, or request a scheduled sign-language interpreter through the Student Support Desk at least 48 hours ahead.",
+      "citation": "Synthetic Accessibility Charter, Section 4.2"
+    },
+    {
+      "id": "FAQ-05",
+      "title": "ID Card Replacement",
+      "category": "identity",
+      "scope_terms": [["id card", "student id", "identity card"], ["replacement", "replace", "lost", "reissue", "duplicate"]],
+      "question": "How do I request a replacement student ID card?",
+      "answer": "Sample policy: Complete the ID Replacement Request form at Counter 3 with one passport-size photo and verify identity in person. Replacement takes 5 working days.",
+      "citation": "Synthetic Administration Manual, Section 5.1"
+    },
+    {
+      "id": "FAQ-06",
+      "title": "Library Borrowing Hours",
+      "category": "library",
+      "scope_terms": [["library", "circulation desk"], ["hours", "timings", "timing", "when", "issue", "return", "borrow", "borrowing", "open", "close"]],
+      "question": "What are the library issue and return timings?",
+      "answer": "Sample policy: Book issue and return run Monday to Saturday from 9:00 AM to 6:30 PM at the Central Library Circulation Desk.",
+      "citation": "Synthetic Library Rules, Section 2.1"
+    },
+    {
+      "id": "FAQ-07",
+      "title": "Hostel Maintenance Desk",
+      "category": "hostel",
+      "scope_terms": [["hostel", "warden", "dorm", "dormitory"], ["complaint", "complaints", "maintenance", "water", "electrical", "electricity", "repair", "repairs"]],
+      "question": "Where should hostel water or electrical complaints be logged?",
+      "answer": "Sample policy: Log hostel maintenance issues in the Warden Office register or at Block A Help Counter between 8:00 AM and 8:00 PM.",
+      "citation": "Synthetic Hostel Guide, Section 3.4"
+    },
+    {
+      "id": "FAQ-08",
+      "title": "Urgent Safety Assistance",
+      "category": "safety",
+      "scope_terms": [["urgent", "emergency", "medical", "first aid", "security", "safety"], ["campus", "contact", "help", "assistance", "where", "who"]],
+      "question": "Who should I contact for urgent campus help or medical assistance?",
+      "answer": "Sample policy: Contact the Campus Security Post at the Main Gate or the Ground Floor First-Aid Room immediately. This assistant is not an emergency service.",
+      "citation": "Synthetic Campus Safety Notice, Section 1.0"
+    }
+  ]
+}

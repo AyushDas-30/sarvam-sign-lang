@@ -50,26 +50,31 @@ def _git_lines(*args: str) -> list[str]:
     return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 
 
-def run_audit() -> dict[str, Any]:
+def run_audit(include_untracked: bool = False) -> dict[str, Any]:
     tracked = _git_lines("ls-files")
+    candidate = set(tracked)
+    if include_untracked:
+        candidate.update(_git_lines("ls-files", "--others", "--exclude-standard"))
+    files = sorted(candidate)
 
-    forbidden_tracked = [p for p in tracked if FORBIDDEN_PATH_RE.search(p.replace("\\", "/"))]
+    forbidden_tracked = [p for p in files if FORBIDDEN_PATH_RE.search(p.replace("\\", "/"))]
 
     secret_hits: list[dict[str, str]] = []
     text_exts = {".py", ".ts", ".tsx", ".js", ".json", ".md", ".css", ".html", ".example", ".txt", ".yml", ".yaml"}
-    for rel in tracked:
+    for rel in files:
         if rel == "scripts/audit_repo.py":
             continue
         p = ROOT / rel
         if not p.is_file() or (p.suffix.lower() not in text_exts and p.name != ".env.example"):
             continue
-        content = p.read_text(encoding="utf-8", errors="ignore")
+        raw = p.read_bytes()
+        content = raw.decode("utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig", errors="replace")
         for name, rx in SECRET_PATTERNS:
             if rx.search(content):
                 secret_hits.append({"file": rel, "pattern": name})
 
     metadata_emails: list[str] = []
-    for rel in tracked:
+    for rel in files:
         if not rel.startswith("data/metadata/") or not rel.endswith(".json"):
             continue
         content = (ROOT / rel).read_text(encoding="utf-8", errors="ignore")
@@ -82,7 +87,7 @@ def run_audit() -> dict[str, Any]:
     ]
 
     broken_links: list[dict[str, str]] = []
-    md_files = [ROOT / r for r in tracked if r.endswith(".md")]
+    md_files = [ROOT / r for r in files if r.endswith(".md")]
     for md in md_files:
         text = md.read_text(encoding="utf-8", errors="ignore")
         for match in MD_LINK_RE.finditer(text):
@@ -105,6 +110,8 @@ def run_audit() -> dict[str, Any]:
     return {
         "report_type": "phase6_repo_security_and_link_audit",
         "tracked_file_count": len(tracked),
+        "audited_file_count": len(files),
+        "includes_untracked": include_untracked,
         "forbidden_tracked_files": forbidden_tracked,
         "secret_pattern_hits": secret_hits,
         "metadata_email_hits": metadata_emails,
@@ -118,13 +125,14 @@ def run_audit() -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Audit SignSetu repo for secrets, forbidden files, PII, and links.")
     parser.add_argument("--report", type=Path, default=ROOT / "models" / "reports" / "phase6_repo_audit.json")
+    parser.add_argument("--include-untracked", action="store_true", help="Also scan non-ignored candidate files before staging.")
     args = parser.parse_args()
 
-    report = run_audit()
+    report = run_audit(include_untracked=args.include_untracked)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
-    return 0 if report["security_checks_passed"] else 1
+    return 0 if report["security_checks_passed"] and report["all_links_resolved"] else 1
 
 
 if __name__ == "__main__":
