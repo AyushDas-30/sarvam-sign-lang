@@ -21,8 +21,18 @@ from src.sarvam.errors import (
     StaleRevisionError,
     UnsupportedOptionError,
 )
+from src.sarvam.expansion_service import (
+    SarvamExpansionService,
+    check_document_facts_preserved,
+)
 from src.sarvam.meaning import check_meaning, generated_advisories
 from src.sarvam.schemas import ConceptLookupResult, STTResult, TTSResult
+from src.sarvam.schemas_expansion import (
+    DictateResult,
+    DocAIExplainResult,
+    DocAIJobResult,
+    FAQSearchResult,
+)
 from src.sarvam.validators import load_clip_manifest, validate_tts_options
 from src.vision.live import VisionSessionManager, inspect_model_bundle_status
 
@@ -35,9 +45,11 @@ class ConversationPipeline:
         settings: Settings,
         sarvam: SarvamService | None = None,
         vision_manager: VisionSessionManager | None = None,
+        expansion: SarvamExpansionService | None = None,
     ) -> None:
         self.settings = settings
         self.sarvam = sarvam or SarvamService(settings)
+        self.expansion = expansion or SarvamExpansionService(settings, sarvam=self.sarvam)
         self.vision_manager = vision_manager or VisionSessionManager()
         self.sessions = SessionManager(default_target_lang=settings.default_target_lang, on_evict=self.vision_manager.stop_session)
 
@@ -75,6 +87,7 @@ class ConversationPipeline:
             "languages": language_matrix_for_model(self.settings.tts_model),
             "default_target_lang": self.settings.default_target_lang,
             "models": self.settings.safe_summary()["models"],
+            "features": self.settings.safe_summary()["features"],
             "privacy": {
                 "persist_audio": self.settings.persist_audio,
                 "camera_frames_sent_to_cloud": False,
@@ -147,6 +160,7 @@ class ConversationPipeline:
             translated_text = cached["translated_text"]
             warnings = list(cached["warnings"])
             unsupported = list(cached["unsupported_concepts"])
+            prism_review = cached.get("prism_review")
             state.cache.draft_hits += 1
             cache_hit = True
         else:
@@ -162,6 +176,16 @@ class ConversationPipeline:
             source_sentence = draft_out.sentence
             translated_text = translation.translated_text
             unsupported = list(draft_out.unsupported_concepts)
+            prism_review = None
+            if self.settings.enable_prism:
+                prism_res = self.expansion.check_draft_with_prism(
+                    active_glosses,
+                    source_sentence,
+                    target_lang=lang,
+                    context=context,
+                )
+                prism_review = prism_res.model_dump()
+                warnings = [*warnings, *prism_res.warnings]
             warnings = list(dict.fromkeys([*warnings, *check_meaning(
                 active_glosses, source_sentence, translated_text, lang,
                 mock=self.settings.active_mode == "mock",
@@ -172,6 +196,7 @@ class ConversationPipeline:
                 "translated_text": translated_text,
                 "warnings": list(warnings),
                 "unsupported_concepts": list(unsupported),
+                "prism_review": prism_review,
             }
 
         # Re-check revision after slow call finishes — NEVER overwrite newer edits (T06)!
@@ -182,7 +207,7 @@ class ConversationPipeline:
                     recovery_action="Review your updated tokens and request a new draft.",
                 )
 
-            if not cache_hit:
+            if not cache_hit and (prism_review is None or prism_review.get("status") in {"ok", "disabled"}):
                 state.cache.drafts[cache_key] = entry
                 while len(state.cache.drafts) > 32:
                     state.cache.drafts.pop(next(iter(state.cache.drafts)))
@@ -197,10 +222,15 @@ class ConversationPipeline:
                 target_lang=lang,
                 warnings=warnings,
                 unsupported_concepts=unsupported,
-                review_required=bool(warnings or unsupported),
+                review_required=bool(
+                    warnings
+                    or unsupported
+                    or (prism_review is not None and prism_review.get("status") not in {"ok", "disabled"})
+                ),
                 requires_confirmation=True,
                 cache_hit=cache_hit,
                 mode=self.settings.active_mode,
+                prism_review=prism_review,
             )
             state.drafts[draft_id] = record
             state.latest_draft_id = draft_id
@@ -226,6 +256,7 @@ class ConversationPipeline:
             "requires_confirmation": True,
             "cache_hit": record.cache_hit,
             "mode": record.mode,
+            "prism_review": record.prism_review,
         }
 
     def review_draft(
@@ -464,6 +495,185 @@ class ConversationPipeline:
                 temp_file.unlink(missing_ok=True)
             if not self.settings.persist_audio:
                 state.cleanup_temp()
+
+    def dictate_audio(
+        self,
+        *,
+        session_id: str,
+        audio_bytes: bytes,
+        content_type: str | None = "audio/wav",
+        language_code: str = "en-IN",
+        mode: str = "transcribe",
+    ) -> DictateResult:
+        """Return raw + polished reply text via Dictate without overwriting visible raw captions."""
+        state = self.sessions.get_or_create(session_id)
+        try:
+            result = self.expansion.dictate_audio(
+                audio_bytes,
+                content_type=content_type,
+                language_code=language_code,
+                mode=mode,
+            )
+            with state.lock:
+                if state.closed or self.sessions.get(session_id) is not state:
+                    raise StaleRevisionError("Dictate reply arrived after session closure.")
+            return result
+        finally:
+            if not self.settings.persist_audio:
+                state.cleanup_temp()
+
+    def parse_document(
+        self,
+        *,
+        session_id: str,
+        pdf_bytes: bytes,
+        filename: str,
+        content_type: str | None = "application/pdf",
+        language: str = "en-IN",
+        consent_external_processing: bool = False,
+        request_id: str | None = None,
+    ) -> DocAIJobResult:
+        """Parse a public/synthetic PDF notice mapped strictly to the initiating session."""
+        state = self.sessions.get_or_create(session_id)
+        rid = request_id or uuid.uuid4().hex
+        with state.lock:
+            if state.closed or rid in state.pending_doc_requests or len(state.pending_doc_requests) >= 2:
+                raise UnsupportedOptionError("Another document request is already pending.", code="document_busy", http_status=409)
+            state.pending_doc_requests.add(rid)
+        try:
+            result = self.expansion.parse_document(
+                pdf_bytes,
+                filename=filename,
+                session_id=session_id,
+                content_type=content_type,
+                language=language,
+                consent_external_processing=consent_external_processing,
+                is_cancelled=lambda: state.closed or rid not in state.pending_doc_requests,
+            )
+            with state.lock:
+                if state.closed or self.sessions.get(session_id) is not state or rid not in state.pending_doc_requests or result.status == "cancelled":
+                    raise StaleRevisionError(
+                        "Document parse result discarded because the session or job was closed.",
+                        recovery_action="Start a new upload if you still need this notice.",
+                    )
+                state.doc_jobs[result.job_id] = result
+                while len(state.doc_jobs) > 8:
+                    state.doc_jobs.pop(next(iter(state.doc_jobs)))
+            return result
+        finally:
+            with state.lock:
+                state.pending_doc_requests.discard(rid)
+
+    def get_document_job(self, *, session_id: str, job_id: str) -> DocAIJobResult | None:
+        state = self.sessions.get(session_id)
+        if state is None:
+            return None
+        with state.lock:
+            return state.doc_jobs.get(job_id)
+
+    def delete_document_job(self, *, session_id: str, job_id: str) -> bool:
+        state = self.sessions.get(session_id)
+        if state is None:
+            return False
+        with state.lock:
+            if job_id in state.pending_doc_requests:
+                state.pending_doc_requests.discard(job_id)
+                return True
+            removed = state.doc_jobs.pop(job_id, None) is not None
+            if removed:
+                state.cancelled_doc_jobs.add(job_id)
+                if len(state.cancelled_doc_jobs) > 32:
+                    state.cancelled_doc_jobs.pop()
+            return removed
+
+    def explain_document(
+        self,
+        *,
+        session_id: str,
+        job_id: str,
+        target_lang: str | None = None,
+    ) -> DocAIExplainResult | None:
+        state = self.sessions.get(session_id)
+        if state is None:
+            return None
+        with state.lock:
+            job = state.doc_jobs.get(job_id)
+        if job is None:
+            return None
+        lang = (target_lang or state.buffer.target_lang or "en-IN").strip()
+        if lang not in INITIAL_LANGUAGE_MATRIX:
+            raise UnsupportedOptionError(
+                f"Target language '{lang}' is not enabled yet.",
+                code="unsupported_language",
+                recovery_action="Select en-IN, hi-IN, or od-IN.",
+            )
+        source_excerpt = job.extracted_text[:2000].strip()
+        warnings = list(job.warnings)
+        if len(job.extracted_text) > 2000:
+            warnings.append("Summary covers only the first 2,000 characters; read all parsed pages above.")
+        if self.settings.active_mode == "mock":
+            # Keep exact source dates/numbers in the mock plain-language explanation.
+            plain_language = f"Plain-language summary (mock): {job.pages[0].text}" if job.pages else source_excerpt
+        elif job.source_lang != "en-IN":
+            plain_language = source_excerpt
+            warnings.append("Non-English notice: showing the original excerpt before translation; verify the declared source language.")
+        else:
+            client = self.sarvam._ensure_live_allowed()
+            resp = client.chat.completions(
+                model=self.settings.llm_model,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "Rewrite this public college notice in 2-3 short, plain-language English sentences "
+                            "for a student help desk. Preserve ALL notice numbers, dates, times, form IDs, and room "
+                            "numbers exactly. Do not invent instructions."
+                        ),
+                    },
+                    {"role": "user", "content": source_excerpt},
+                ],
+                temperature=0.0,
+                max_tokens=220,
+                request_options=self.sarvam._request_options(),
+            )
+            choices = getattr(resp, "choices", None) or []
+            content = getattr(getattr(choices[0], "message", None), "content", None) if choices else None
+            if not isinstance(content, str) or not content.strip():
+                plain_language = source_excerpt
+                warnings.append("Plain-language simplification unavailable; showing source text directly.")
+            else:
+                candidate = content.strip()
+                # Until the team has a verified fact-level validator, do not present
+                # an invented paraphrase as trustworthy. Preserve the source verbatim.
+                if candidate != source_excerpt:
+                    warnings.append("Generated simplification cannot be verified verbatim; showing the original excerpt for review.")
+                    plain_language = source_excerpt
+                else:
+                    plain_language = candidate
+        translation = self.sarvam.translate(plain_language, lang, source_lang=job.source_lang)
+        warnings.extend(check_document_facts_preserved(source_excerpt, plain_language, translation.translated_text))
+        with state.lock:
+            if state.closed or self.sessions.get(session_id) is not state or state.doc_jobs.get(job_id) is not job:
+                raise StaleRevisionError("Document explanation arrived after the notice or session was cleared.")
+        return DocAIExplainResult(
+            job_id=job_id,
+            source_excerpt=source_excerpt,
+            plain_language=plain_language,
+            translated_text=translation.translated_text,
+            target_lang=lang,
+            warnings=list(dict.fromkeys(warnings)),
+            requires_confirmation=True,
+            mode=self.settings.active_mode,
+        )
+
+    def search_faq(
+        self,
+        *,
+        query: str,
+        top_k: int = 3,
+        explain: bool = False,
+    ) -> FAQSearchResult:
+        return self.expansion.search_faq(query, top_k=top_k, explain=explain)
 
     def lookup_concepts(
         self,

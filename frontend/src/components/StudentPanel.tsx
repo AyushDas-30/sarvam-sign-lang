@@ -821,6 +821,29 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
             </div>
           )}
 
+          {draft.prism_review && draft.prism_review.status !== "disabled" && (
+            <div className="banner banner-info" role="status" aria-label="Prism advisory verification">
+              <IconInfo />
+              <div className="banner-body">
+                <strong>
+                  Prism advisory check ({draft.prism_review.model}):{" "}
+                  {draft.prism_review.status === "ok"
+                    ? "no mismatch flagged"
+                    : draft.prism_review.status === "needs_review"
+                    ? "needs manual review"
+                    : "unavailable"}
+                </strong>
+                <span>
+                  Advisory only — deterministic checks and human review remain authoritative.
+                  {draft.prism_review.intent ? ` Intent: ${draft.prism_review.intent}.` : ""}
+                  {typeof draft.prism_review.confidence === "number"
+                    ? ` Confidence: ${Math.round(draft.prism_review.confidence * 100)}%.`
+                    : ""}
+                </span>
+              </div>
+            </div>
+          )}
+
           {draft.unsupported_concepts.length > 0 && (
             <div className="banner banner-info" role="status">
               <IconInfo />

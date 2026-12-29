@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -15,6 +16,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_PATH = PROJECT_ROOT / "assets" / "sign_cards" / "manifest.json"
 LABELS_PATH = PROJECT_ROOT / "data" / "metadata" / "labels.json"
 GOLDEN_CASES_PATH = PROJECT_ROOT / "data" / "metadata" / "golden_cases.json"
+CAMPUS_FAQ_PATH = PROJECT_ROOT / "data" / "metadata" / "campus_faq.json"
+CAMPUS_VOCAB_PATH = PROJECT_ROOT / "data" / "metadata" / "campus_vocab.json"
 
 # Track text/translation, input speech, and output speech separately (guide.md §4).
 INITIAL_LANGUAGE_MATRIX: dict[str, dict[str, object]] = {
@@ -123,6 +126,25 @@ class Settings:
     tts_model: str = "bulbul:v4-flash"
     stt_model: str = "saaras:v4"
 
+    # Optional Phase 1-4 expansion integrations (all default OFF until verified).
+    enable_prism: bool = False
+    prism_model: str = "sarvam-prism"
+    prism_confidence_threshold: float = 0.65
+
+    enable_dictate: bool = False
+    dictate_model: str = "dictate-v1-2026-11-05"
+
+    enable_doc_ai: bool = False
+    doc_ai_max_bytes: int = 2 * 1024 * 1024
+    doc_ai_max_pages: int = 5
+    doc_ai_poll_timeout_seconds: float = 30.0
+    doc_ai_poll_interval_seconds: float = 1.0
+
+    enable_faq_embeddings: bool = False
+    embeddings_model: str = "embeddinggemma-2"
+    embeddings_url: str = "https://api.sarvam.ai/v2/embeddings"
+    faq_min_similarity: float = 0.35
+
     app_host: str = "127.0.0.1"
     app_port: int = 8000
     allowed_origins: tuple[str, ...] = (
@@ -140,6 +162,22 @@ class Settings:
     manifest_path: Path = field(default=MANIFEST_PATH)
     labels_path: Path = field(default=LABELS_PATH)
     golden_cases_path: Path = field(default=GOLDEN_CASES_PATH)
+    campus_faq_path: Path = field(default=CAMPUS_FAQ_PATH)
+    campus_vocab_path: Path = field(default=CAMPUS_VOCAB_PATH)
+
+    def __post_init__(self) -> None:
+        for name in ("prism_confidence_threshold", "faq_min_similarity"):
+            value = getattr(self, name)
+            if not math.isfinite(value) or not 0 < value <= 1:
+                raise ValueError(f"{name.upper()} must be finite and in (0, 1].")
+        if not 1 <= self.doc_ai_max_pages <= 5:
+            raise ValueError("DOC_AI_MAX_PAGES must be between 1 and 5.")
+        if not 1 <= self.doc_ai_max_bytes <= 2 * 1024 * 1024:
+            raise ValueError("DOC_AI_MAX_BYTES must be between 1 byte and 2 MiB.")
+        for name in ("doc_ai_poll_timeout_seconds", "doc_ai_poll_interval_seconds"):
+            value = getattr(self, name)
+            if not math.isfinite(value) or not 0 < value <= 120:
+                raise ValueError(f"{name.upper()} must be finite and in (0, 120].")
 
     @property
     def active_mode(self) -> ActiveMode:
@@ -166,6 +204,15 @@ class Settings:
                 "translate_formal": self.translate_formal_model,
                 "tts": self.tts_model,
                 "stt": self.stt_model,
+                "prism": self.prism_model,
+                "dictate": self.dictate_model,
+                "embeddings": self.embeddings_model,
+            },
+            "features": {
+                "prism": self.enable_prism,
+                "dictate": self.enable_dictate,
+                "doc_ai": self.enable_doc_ai,
+                "faq_embeddings": self.enable_faq_embeddings,
             },
         }
 
@@ -203,6 +250,20 @@ def load_settings(dotenv_path: Path | None = None) -> Settings:
         ).strip(),
         tts_model=os.getenv("SARVAM_TTS_MODEL", "bulbul:v4-flash").strip(),
         stt_model=os.getenv("SARVAM_STT_MODEL", "saaras:v4").strip(),
+        enable_prism=_parse_bool(os.getenv("ENABLE_PRISM"), default=False),
+        prism_model=os.getenv("SARVAM_PRISM_MODEL", "sarvam-prism").strip(),
+        prism_confidence_threshold=float(os.getenv("PRISM_CONFIDENCE_THRESHOLD", "0.65")),
+        enable_dictate=_parse_bool(os.getenv("ENABLE_DICTATE"), default=False),
+        dictate_model=os.getenv("SARVAM_DICTATE_MODEL", "dictate-v1-2026-11-05").strip(),
+        enable_doc_ai=_parse_bool(os.getenv("ENABLE_DOC_AI"), default=False),
+        doc_ai_max_bytes=int(os.getenv("DOC_AI_MAX_BYTES", str(2 * 1024 * 1024))),
+        doc_ai_max_pages=int(os.getenv("DOC_AI_MAX_PAGES", "5")),
+        doc_ai_poll_timeout_seconds=float(os.getenv("DOC_AI_POLL_TIMEOUT_SECONDS", "30")),
+        doc_ai_poll_interval_seconds=float(os.getenv("DOC_AI_POLL_INTERVAL_SECONDS", "1")),
+        enable_faq_embeddings=_parse_bool(os.getenv("ENABLE_FAQ_EMBEDDINGS"), default=False),
+        embeddings_model=os.getenv("SARVAM_EMBEDDINGS_MODEL", "embeddinggemma-2").strip(),
+        embeddings_url=os.getenv("SARVAM_EMBEDDINGS_URL", "https://api.sarvam.ai/v2/embeddings").strip(),
+        faq_min_similarity=float(os.getenv("FAQ_MIN_SIMILARITY", "0.35")),
         app_host=os.getenv("APP_HOST", "127.0.0.1").strip(),
         app_port=int(os.getenv("APP_PORT", "8000")),
         allowed_origins=allowed_origins,

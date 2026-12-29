@@ -11,6 +11,7 @@ import {
 import type {
   ActiveMode,
   ConceptLookupResponse,
+  DictateResponse,
   STTResponse,
 } from "../types/api";
 import {
@@ -35,12 +36,18 @@ interface StaffPanelProps {
   apiBase: string;
   activeMode: ActiveMode | "unreachable";
   captionResult: STTResponse | null;
+  dictateResult?: DictateResponse | null;
+  dictateEnabled?: boolean;
+  dictateLoading?: boolean;
   manualCaptionText: string | null;
   conceptsResult: ConceptLookupResponse | null;
   captionLoading: boolean;
   conceptsLoading: boolean;
   error: StaffErrorState | null;
   onSubmitAudioWav: (wav: WavEncodeResult, filename: string, sourceHint: string, sttMode: string) => void;
+  onSubmitDictateWav?: (wav: WavEncodeResult, filename: string, sourceHint: string, mode: string, consent: boolean) => void;
+  onAcceptDictateText?: (text: string, sourceHint: string) => void;
+  onDismissDictate?: () => void;
   onManualCaptionSubmit: (text: string, sourceHint: string) => void;
   onClearCaption: () => void;
   onMicError: (err: StaffErrorState) => void;
@@ -50,12 +57,18 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
   apiBase,
   activeMode,
   captionResult,
+  dictateResult = null,
+  dictateEnabled = false,
+  dictateLoading = false,
   manualCaptionText,
   conceptsResult,
   captionLoading,
   conceptsLoading,
   error,
   onSubmitAudioWav,
+  onSubmitDictateWav,
+  onAcceptDictateText,
+  onDismissDictate,
   onManualCaptionSubmit,
   onClearCaption,
   onMicError,
@@ -63,6 +76,7 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
   const [micConsent, setMicConsent] = useState(false);
   const [sourceHint, setSourceHint] = useState("od-IN");
   const [sttMode, setSttMode] = useState("transcribe");
+  const [useDictate, setUseDictate] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [level, setLevel] = useState(0);
@@ -70,6 +84,8 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
   const [replayingClipId, setReplayingClipId] = useState<string | null>(null);
 
   const recorderRef = useRef<AudioRecorderController | null>(null);
+  const consentRef = useRef(false);
+  const consentGenerationRef = useRef(0);
   const mountedRef = useRef(true);
   const startPendingRef = useRef(false);
   const timerRef = useRef<number | null>(null);
@@ -92,24 +108,34 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
     }
   };
 
+  const dispatchWav = (wav: WavEncodeResult, filename: string, generation = consentGenerationRef.current) => {
+    if (generation !== consentGenerationRef.current || (activeMode === "live" && !consentRef.current)) return;
+    if (dictateEnabled && useDictate && onSubmitDictateWav) {
+      onSubmitDictateWav(wav, filename, sourceHint, sttMode === "codemix" ? "codemix" : "transcribe", consentRef.current);
+    } else {
+      onSubmitAudioWav(wav, filename, sourceHint, sttMode);
+    }
+  };
+
   const handleStartRecording = async () => {
-    if (!micConsent || recording || captionLoading || startPendingRef.current) return;
+    if (!micConsent || recording || captionLoading || dictateLoading || startPendingRef.current) return;
     startPendingRef.current = true;
+    const generation = consentGenerationRef.current;
     setRecordSeconds(0);
     setLevel(0);
     try {
       const controller = await startMicWavRecording({
         onLevel: (v) => setLevel(v),
         onAutoStop: (wav) => {
-          if (!mountedRef.current) return;
+          if (!mountedRef.current || generation !== consentGenerationRef.current) return;
           stopTimer();
           setRecording(false);
           setLevel(0);
           recorderRef.current = null;
-          onSubmitAudioWav(wav, "reply.wav", sourceHint, sttMode);
+          dispatchWav(wav, "reply.wav", generation);
         },
       });
-      if (!mountedRef.current) { controller.cancel(); return; }
+      if (!mountedRef.current || generation !== consentGenerationRef.current || !consentRef.current) { controller.cancel(); return; }
       recorderRef.current = controller;
       setRecording(true);
       timerRef.current = window.setInterval(() => {
@@ -129,15 +155,17 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
   const handleStopRecording = async () => {
     if (!recorderRef.current) return;
     const ctrl = recorderRef.current;
+    const generation = consentGenerationRef.current;
     recorderRef.current = null;
     stopTimer();
     setRecording(false);
     setLevel(0);
     const wav = await ctrl.stop();
-    if (mountedRef.current) onSubmitAudioWav(wav, "reply.wav", sourceHint, sttMode);
+    if (mountedRef.current) dispatchWav(wav, "reply.wav", generation);
   };
 
   const handleCancelRecording = () => {
+    consentGenerationRef.current += 1;
     recorderRef.current?.cancel();
     recorderRef.current = null;
     stopTimer();
@@ -145,14 +173,25 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
     setLevel(0);
   };
 
+  const updateMicConsent = (checked: boolean) => {
+    consentRef.current = checked;
+    setMicConsent(checked);
+    if (!checked) handleCancelRecording();
+  };
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    if (activeMode === "live" && !micConsent) {
+      onMicError({message: "Consent is required before uploading speech audio.", recovery: "Confirm the current speech processor before uploading a recording."});
+      return;
+    }
+    const generation = consentGenerationRef.current;
     try {
       const wav = await convertAudioFileToWav(file);
       const safeName = file.name.toLowerCase().endsWith(".wav") ? file.name : `${file.name}.wav`;
-      if (mountedRef.current) onSubmitAudioWav(wav, safeName, sourceHint, sttMode);
+      if (mountedRef.current) dispatchWav(wav, safeName, generation);
     } catch (err) {
       onMicError({
         message: err instanceof Error ? err.message : "Could not read audio file.",
@@ -163,7 +202,7 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
 
   const handleMockAudioClick = () => {
     const wav = generateMockTestWav(0.6, 440);
-    onSubmitAudioWav(wav, "mock-reply.wav", sourceHint, sttMode);
+    dispatchWav(wav, "mock-reply.wav");
   };
 
   const handleTypedSubmit = (e: React.FormEvent) => {
@@ -202,8 +241,8 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
         <div className="banner-body">
           <strong>Privacy notice before recording</strong>
           <span>
-            Spoken replies are converted to mono WAV locally and sent to Sarvam Saaras for
-            transcription. Audio is deleted immediately after processing and not saved.
+            Spoken replies are converted to mono WAV locally and sent to {dictateEnabled && useDictate ? "Sarvam Dictate" : "Sarvam Saaras"} for
+            transcription in live mode. Local audio is not retained by default; provider retention may differ.
           </span>
         </div>
       </div>
@@ -213,10 +252,25 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
           id="mic-consent-checkbox"
           type="checkbox"
           checked={micConsent}
-          onChange={(e) => setMicConsent(e.target.checked)}
+          onChange={(e) => updateMicConsent(e.target.checked)}
         />
-        <span>I understand speech audio is sent to Saaras for captions and consent to record.</span>
+        <span>I understand speech audio is sent to {dictateEnabled && useDictate ? "Sarvam Dictate for transcription and polishing" : "Saaras for captions"} in live mode and consent to record.</span>
       </label>
+
+      {dictateEnabled && (
+        <label className="checkbox-row" htmlFor="use-dictate-toggle">
+          <input
+            id="use-dictate-toggle"
+            type="checkbox"
+            checked={useDictate}
+            disabled={recording || captionLoading || dictateLoading}
+            onChange={(e) => { setUseDictate(e.target.checked); updateMicConsent(false); onDismissDictate?.(); }}
+          />
+          <span>
+            Use Dictate polishing (returns <strong>raw</strong> and <strong>polished</strong> text side by side for review)
+          </span>
+        </label>
+      )}
 
       {/* STT Language Hint & Mode */}
       <div className="controls-grid">
@@ -226,7 +280,8 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
             id="stt-source-hint"
             className="select"
             value={sourceHint}
-            onChange={(e) => setSourceHint(e.target.value)}
+            disabled={recording || captionLoading || dictateLoading}
+            onChange={(e) => { setSourceHint(e.target.value); onDismissDictate?.(); }}
           >
             <option value="od-IN">Odia (od-IN)</option>
             <option value="hi-IN">Hindi (hi-IN)</option>
@@ -258,7 +313,7 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
           <button
             type="button"
             className="btn btn-primary"
-            disabled={!micConsent || captionLoading || !backendAvailable}
+            disabled={!micConsent || captionLoading || dictateLoading || !backendAvailable}
             onClick={handleStartRecording}
           >
             {captionLoading ? <IconSpinner /> : <IconMic />}
@@ -291,7 +346,7 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
         <button
           type="button"
           className="btn"
-          disabled={recording || captionLoading || !backendAvailable}
+          disabled={recording || captionLoading || dictateLoading || !backendAvailable || (activeMode === "live" && !micConsent)}
           onClick={() => fileInputRef.current?.click()}
         >
           <IconUpload />
@@ -302,7 +357,7 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
           <button
             type="button"
             className="btn btn-sm"
-            disabled={recording || captionLoading}
+            disabled={recording || captionLoading || dictateLoading}
             onClick={handleMockAudioClick}
             title="Generates a synthetic 440Hz WAV tone strictly for testing mock Saaras flow without a mic."
           >
@@ -364,6 +419,54 @@ export const StaffPanel: React.FC<StaffPanelProps> = ({
       </form>
 
       {/* Persistent Full Caption Display */}
+      {dictateResult && (
+        <div className="caption-card" aria-live="polite" aria-label="Dictate review comparison">
+          <div className="draft-meta">
+            <strong>Dictate Review ({dictateResult.model})</strong>
+            <span className="muted-note">
+              {dictateResult.language_code} ({dictateResult.mode}) · {dictateResult.duration_seconds.toFixed(1)}s
+            </span>
+          </div>
+          {dictateResult.degraded && (
+            <div className="banner banner-warning" role="status" style={{ marginTop: "0.35rem" }}>
+              <IconWarning />
+              <div className="banner-body">
+                <span>Polishing fell back to raw transcript ({dictateResult.degraded}).</span>
+              </div>
+            </div>
+          )}
+          <div style={{ display: "grid", gap: "0.5rem", marginTop: "0.45rem" }}>
+            <div>
+              <strong className="muted-note">Raw transcript (unchanged):</strong>
+              <p className="indic-text">{dictateResult.raw_transcript}</p>
+            </div>
+            <div>
+              <strong className="muted-note">Polished text (review before using):</strong>
+              <p className="indic-text">{dictateResult.polished_text}</p>
+            </div>
+          </div>
+          <div className="btn-row" style={{ marginTop: "0.55rem" }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => onAcceptDictateText?.(dictateResult.polished_text, dictateResult.language_code)}
+            >
+              Use Polished Reply
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => onAcceptDictateText?.(dictateResult.raw_transcript, dictateResult.language_code)}
+            >
+              Keep Raw Transcript
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => onDismissDictate?.()}>
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="caption-card" aria-live="polite" aria-label="Full caption display">
         <div className="draft-meta">
           <strong>Full Caption (shown first)</strong>

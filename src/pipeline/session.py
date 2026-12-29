@@ -32,6 +32,7 @@ class DraftRecord:
     cache_hit: bool = False
     mode: str = "mock"
     superseded: bool = False
+    prism_review: dict[str, Any] | None = None
 
 
 @dataclass
@@ -41,6 +42,9 @@ class SessionState:
     pending_camera_event_ids: set[str] = field(default_factory=set)
     cache: SessionCache = field(default_factory=SessionCache)
     drafts: dict[str, DraftRecord] = field(default_factory=dict)
+    doc_jobs: dict[str, Any] = field(default_factory=dict)
+    pending_doc_requests: set[str] = field(default_factory=set)
+    cancelled_doc_jobs: set[str] = field(default_factory=set)
     latest_draft_id: str | None = None
     temp_dir: Path | None = None
     last_caption: str | None = None
@@ -79,6 +83,9 @@ class SessionState:
             had_temp = self.cleanup_temp()
             draft_count = len(self.drafts)
             self.drafts.clear()
+            self.cancelled_doc_jobs.update(self.doc_jobs.keys())
+            self.doc_jobs.clear()
+            self.pending_doc_requests.clear()
             self.latest_draft_id = None
             self.last_caption = None
             self.buffer.clear()

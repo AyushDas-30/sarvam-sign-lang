@@ -39,6 +39,15 @@ export interface CapabilitiesResponse {
     translate_formal: string;
     tts: string;
     stt: string;
+    prism?: string;
+    dictate?: string;
+    embeddings?: string;
+  };
+  features?: {
+    prism: boolean;
+    dictate: boolean;
+    doc_ai: boolean;
+    faq_embeddings: boolean;
   };
   privacy: {
     persist_audio: boolean;
@@ -76,6 +85,84 @@ export interface DraftResponse {
   manually_reviewed?: boolean;
   requires_confirmation: boolean;
   cache_hit: boolean;
+  mode: ActiveMode;
+  prism_review?: PrismCheckResult | null;
+}
+
+export interface PrismCheckResult {
+  status: "ok" | "needs_review" | "unavailable" | "disabled";
+  advisory: boolean;
+  model: string;
+  intent?: string | null;
+  confidence?: number | null;
+  checks: Record<string, number | null>;
+  warnings: string[];
+  latency_ms?: number | null;
+  mode: ActiveMode;
+}
+
+export interface DictateResponse {
+  request_id?: string | null;
+  raw_transcript: string;
+  polished_text: string;
+  language_code: string;
+  degraded?: string | null;
+  model: string;
+  duration_seconds: number;
+  mode: ActiveMode;
+}
+
+export interface DocAIPageBlock {
+  page: number;
+  text: string;
+  source_type: string;
+}
+
+export interface DocAIJobResult {
+  job_id: string;
+  session_id: string;
+  filename: string;
+  status: string;
+  page_count: number;
+  pages: DocAIPageBlock[];
+  extracted_text: string;
+  warnings: string[];
+  provider_notice: string;
+  mode: ActiveMode;
+}
+
+export interface DocAIExplainResult {
+  job_id: string;
+  source_excerpt: string;
+  plain_language: string;
+  translated_text: string;
+  target_lang: string;
+  warnings: string[];
+  requires_confirmation: boolean;
+  mode: ActiveMode;
+}
+
+export interface FAQHit {
+  id: string;
+  title: string;
+  category: string;
+  question: string;
+  answer: string;
+  citation: string;
+  score: number;
+}
+
+export interface FAQSearchResult {
+  query: string;
+  model: string;
+  abstained: boolean;
+  reason?: string | null;
+  threshold: number;
+  best_similarity?: number | null;
+  scope_match_count?: number;
+  hits: FAQHit[];
+  explanation?: string | null;
+  warnings: string[];
   mode: ActiveMode;
 }
 

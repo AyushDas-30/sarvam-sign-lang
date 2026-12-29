@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DevDiagnosticsPanel } from "./components/DevDiagnosticsPanel";
+import { ExpansionToolsPanel } from "./components/ExpansionToolsPanel";
 import { FullTextModal } from "./components/FullTextModal";
 import { IconShield, IconWarning } from "./components/Icons";
 import { OfflineExamplesPanel } from "./components/OfflineExamplesPanel";
@@ -31,6 +32,7 @@ import type {
   CapabilitiesResponse,
   ConceptLookupResponse,
   DiagnosticEvent,
+  DictateResponse,
   DraftResponse,
   OfflineExample,
   STTResponse,
@@ -123,6 +125,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
 
   // Staff caption & clip lookup state
   const [captionResult, setCaptionResult] = useState<STTResponse | null>(null);
+  const [dictateResult, setDictateResult] = useState<DictateResponse | null>(null);
+  const [dictateLoading, setDictateLoading] = useState(false);
   const [manualCaptionText, setManualCaptionText] = useState<string | null>(null);
   const [conceptsResult, setConceptsResult] = useState<ConceptLookupResponse | null>(null);
   const [captionLoading, setCaptionLoading] = useState(false);
@@ -907,6 +911,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       const seq = ++captionSeqRef.current;
       conceptSeqRef.current += 1;
       setConceptsLoading(false);
+      setDictateResult(null);
+      setDictateLoading(false);
       setCaptionLoading(true);
       setStaffError(null);
       try {
@@ -953,10 +959,54 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     [client, sessionId, addDiag, runConceptLookup],
   );
 
+  const handleSubmitDictateWav = useCallback(
+    async (wav: WavEncodeResult, filename: string, languageCode: string, mode: string, consent: boolean) => {
+      if (sessionIdRef.current !== sessionId) return;
+      const seq = ++captionSeqRef.current;
+      conceptSeqRef.current += 1;
+      setConceptsLoading(false);
+      setCaptionLoading(false);
+      setDictateResult(null);
+      setDictateLoading(true);
+      setStaffError(null);
+      try {
+        const { data, meta } = await client.dictateAudio({
+          audioBlob: wav.blob,
+          filename,
+          session_id: sessionId,
+          language_code: languageCode,
+          mode,
+          consent_external_processing: consent,
+        });
+        if (seq !== captionSeqRef.current || sessionIdRef.current !== sessionId) return;
+        setDictateResult(data);
+        addDiag({
+          operation: "POST /dictate",
+          status: "ok",
+          latencyMs: meta.latencyMs,
+          mode: data.mode,
+          note: data.degraded ? `degraded:${data.degraded}` : undefined,
+        });
+      } catch (err) {
+        if (seq !== captionSeqRef.current || sessionIdRef.current !== sessionId) return;
+        setStaffError(
+          err instanceof ApiClientError
+            ? { message: err.message, recovery: err.recoveryAction }
+            : { message: "Dictate polishing failed.", recovery: "Use Saaras raw captions or type the reply below." },
+        );
+      } finally {
+        if (seq === captionSeqRef.current) setDictateLoading(false);
+      }
+    },
+    [client, sessionId, addDiag],
+  );
+
   const handleManualCaptionSubmit = useCallback(
     (text: string) => {
       captionSeqRef.current += 1;
       conceptSeqRef.current += 1;
+      setDictateResult(null);
+      setDictateLoading(false);
       setCaptionLoading(false);
       setStaffError(null);
       setCaptionResult(null);
@@ -973,6 +1023,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     setCaptionLoading(false);
     setConceptsLoading(false);
     setCaptionResult(null);
+    setDictateResult(null);
+    setDictateLoading(false);
     setManualCaptionText(null);
     setConceptsResult(null);
     setStaffError(null);
@@ -1026,6 +1078,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     setFormal(false);
     setStudentError(null);
     setCaptionResult(null);
+    setDictateResult(null);
+    setDictateLoading(false);
     setManualCaptionText(null);
     setConceptsResult(null);
     setCaptionLoading(false);
@@ -1252,6 +1306,9 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
             apiBase={client.baseUrl}
             activeMode={activeMode}
             captionResult={captionResult}
+            dictateResult={dictateResult}
+            dictateEnabled={Boolean(capabilities?.features?.dictate)}
+            dictateLoading={dictateLoading}
             manualCaptionText={manualCaptionText}
             conceptsResult={conceptsResult}
             captionLoading={captionLoading}
@@ -1260,11 +1317,33 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
             onSubmitAudioWav={(wav, filename, hint, mode) =>
               void handleSubmitAudioWav(wav, filename, hint, mode)
             }
+            onSubmitDictateWav={(wav, filename, hint, mode, consent) =>
+              void handleSubmitDictateWav(wav, filename, hint, mode, consent)
+            }
+            onAcceptDictateText={(text) => {
+              setDictateResult(null);
+              handleManualCaptionSubmit(text);
+            }}
+            onDismissDictate={() => {
+              captionSeqRef.current += 1;
+              setDictateResult(null);
+              setDictateLoading(false);
+            }}
             onManualCaptionSubmit={handleManualCaptionSubmit}
             onClearCaption={handleClearCaption}
             onMicError={setStaffError}
           />
         </main>
+
+        <ExpansionToolsPanel
+          key={`exp-${sessionId}`}
+          client={client}
+          sessionId={sessionId}
+          targetLang={buffer.targetLang}
+          activeMode={activeMode}
+          docAiEnabled={Boolean(capabilities?.features?.doc_ai)}
+          faqEnabled={Boolean(capabilities?.features?.faq_embeddings)}
+        />
 
         <OfflineExamplesPanel
           examples={offlineExamples}
