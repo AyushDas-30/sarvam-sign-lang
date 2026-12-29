@@ -33,11 +33,14 @@ models
 *.mov
 *.npz
 *.joblib
+*.joblib.gz.b64
+metadata.json
 *.pkl
 *.pt
 *.pth
 *.onnx
 *.task
+frontend/public/vision-assets
 
 # Docs, tests, scripts, logs
 docs

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import time
 from collections import deque
 from typing import Any, Callable, Optional
@@ -21,6 +22,7 @@ from src.sarvam.expansion_service import SarvamExpansionService
 from src.sarvam.offline import get_offline_example, list_offline_examples
 from src.sarvam.validators import load_clip_manifest
 from src.vision.live import LiveVisionConfig, LiveVisionRunner, VisionSessionManager, inspect_model_bundle_status
+from src.vision.browser import BrowserVisionRunner
 
 
 class DraftRequest(BaseModel):
@@ -113,6 +115,9 @@ def create_app(
     # Expansion live smoke is intentionally local-only until a deployment has real auth.
     expansion_requests: deque[float] = deque()
     expansion_inflight = 0
+    public_requests: deque[float] = deque()
+    public_count = 0
+    public_inflight = 0
 
     app.add_middleware(
         CORSMiddleware,
@@ -124,7 +129,7 @@ def create_app(
 
     @app.middleware("http")
     async def check_local_origin(request: Request, call_next):
-        nonlocal expansion_inflight
+        nonlocal expansion_inflight, public_count, public_inflight
         origin = request.headers.get("origin")
         if origin is not None and origin not in cfg.allowed_origins:
             return JSONResponse(status_code=403, content={"detail": "Origin not allowed"})
@@ -152,7 +157,25 @@ def create_app(
             if length and length.isdecimal() and int(length) > cfg.doc_ai_max_bytes + 65536:
                 return JSONResponse(status_code=413, content={"error": "document_too_large", "message": "PDF upload exceeds size limit."})
         if not live_expansion:
-            return await call_next(request)
+            # Browser origin checks are not authentication. Bound live paid calls globally.
+            paid_public = (cfg.active_mode == "live" and cfg.app_host not in {"localhost", "127.0.0.1", "::1"}
+                           and request.method == "POST" and path in {"/draft", "/speak", "/caption", "/concepts"})
+            if not paid_public:
+                return await call_next(request)
+            now = time.monotonic()
+            while public_requests and now - public_requests[0] >= 60:
+                public_requests.popleft()
+            if (public_count >= cfg.public_request_budget or len(public_requests) >= cfg.public_requests_per_minute
+                    or public_inflight >= 3):
+                return JSONResponse(status_code=429, content={"error": "demo_budget", "message": "Live demo request limit reached.",
+                                    "recovery_action": "Keep your draft; try again later or contact the demo owner."}, headers={"Retry-After": "60"})
+            public_requests.append(now)
+            public_count += 1
+            public_inflight += 1
+            try:
+                return await call_next(request)
+            finally:
+                public_inflight -= 1
         now = time.monotonic()
         while expansion_requests and now - expansion_requests[0] >= 60:
             expansion_requests.popleft()
@@ -494,8 +517,45 @@ def create_app(
                 }
             )
             while True:
-                msg = await ws.receive_json()
+                # Bound the JSON envelope before decoding any numeric landmarks.
+                try:
+                    incoming = await asyncio.wait_for(ws.receive(), timeout=45) if isinstance(active_runner, BrowserVisionRunner) else await ws.receive()
+                except asyncio.TimeoutError:
+                    await ws.close(code=1000, reason="Camera idle timeout")
+                    return
+                if incoming["type"] == "websocket.disconnect":
+                    return
+                raw = incoming.get("text")
+                if not isinstance(raw, str):
+                    await ws.close(code=1003, reason="Only JSON text is accepted")
+                    return
+                if len(raw) > 16384:
+                    await ws.close(code=1009, reason="Message too large")
+                    return
+                try:
+                    msg = json.loads(raw)
+                except (ValueError, TypeError):
+                    await ws.close(code=1003, reason="Invalid JSON")
+                    return
                 action = msg.get("action") if isinstance(msg, dict) else None
+                if action == "landmarks":
+                    if not isinstance(active_runner, BrowserVisionRunner) or vision_manager.get(active_session_id) is not active_runner:
+                        await _safe_send({"event": "error", "reason": "Start browser camera first.", "fallback": "manual_selection"})
+                        continue
+                    if time.monotonic() - (active_runner.stats.started_at_s or time.monotonic()) > 300:
+                        await _safe_send({"event": "error", "reason": "Five-minute camera session ended. Restart if needed.", "fallback": "manual_selection"})
+                        await ws.close(code=1000)
+                        return
+                    try:
+                        await asyncio.to_thread(active_runner.ingest, msg)
+                    except ValueError:
+                        await ws.close(code=1003, reason="Invalid landmark envelope")
+                        return
+                    except Exception:
+                        await _safe_send({"event": "error", "reason": "Recognition unavailable. Use manual selection.", "fallback": "manual_selection"})
+                        await ws.close(code=1011)
+                        return
+                    continue
 
                 if action == "stop":
                     if active_session_id is not None:
@@ -538,6 +598,9 @@ def create_app(
 
                 if action == "start":
                     req_sid = str(msg.get("session_id") or "").strip() or "default-vision"
+                    if len(req_sid) > 128 or (cfg.camera_mode == "browser" and msg.get("source") != "browser"):
+                        await _safe_send({"event": "error", "reason": "Invalid camera session or source.", "fallback": "manual_selection"})
+                        continue
                     bundle_info = inspect_model_bundle_status(
                         cfg.model_dir, allow_synthetic=allow_synthetic_bundle
                     )
@@ -564,6 +627,9 @@ def create_app(
                     if vision_manager.get(req_sid) is not None:
                         await _safe_send({"event": "error", "reason": "This session already has a camera connection.", "fallback": "manual_selection"})
                         continue
+                    if cfg.camera_mode == "browser" and vision_manager.count() >= 2:
+                        await _safe_send({"event": "error", "reason": "Hosted camera is busy. Try manual selection or retry later.", "fallback": "manual_selection"})
+                        continue
                     camera_generation += 1
                     generation = camera_generation
 
@@ -575,14 +641,21 @@ def create_app(
                             min_conf_val = max(0.25, min(0.95, float(raw_min_conf)))
                         except (TypeError, ValueError):
                             min_conf_val = None
+                    if cfg.camera_mode == "browser" and min_conf_val is not None:
+                        min_conf_val = max(bundle_info["bundle"].min_confidence, min_conf_val)
+                    try:
+                        camera_index = int(msg.get("camera_index", 0))
+                    except (ValueError, TypeError):
+                        await _safe_send({"event": "error", "reason": "Invalid camera index.", "fallback": "manual_selection"})
+                        continue
                     vcfg = LiveVisionConfig(
-                        camera_index=int(msg.get("camera_index", 0)),
+                        camera_index=camera_index,
                         camera_backend=str(msg.get("camera_backend", "auto")),
                         mirrored_preview=bool(msg.get("mirrored_preview", True)),
                         send_preview=bool(msg.get("send_preview", True)),
                         min_confidence=min_conf_val,
                     )
-                    factory = vision_runner_factory or LiveVisionRunner
+                    factory = vision_runner_factory or (BrowserVisionRunner if cfg.camera_mode == "browser" else LiveVisionRunner)
                     runner = factory(
                         session_id=req_sid,
                         bundle=bundle_info["bundle"],
@@ -655,6 +728,8 @@ def create_app(
                 raise HTTPException(status_code=403, detail="Forbidden.")
             if candidate.is_file():
                 return FileResponse(candidate)
+            if full_path.startswith(("assets/", "vision-assets/")):
+                raise HTTPException(status_code=404, detail="Asset not found.")
             return FileResponse(frontend_dist / "index.html")
 
     return app

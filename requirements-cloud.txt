@@ -1,6 +1,7 @@
 # Slim runtime dependencies for cloud web deployment (manual chips + Sarvam AI).
+# Browser camera detector runs on-device; server loads only the random forest.
 # Local webcam/training deps (opencv-contrib-python, mediapipe, sounddevice,
-# matplotlib, scikit-learn, scipy) remain in requirements.txt.
+# matplotlib) remain in requirements.txt.
 annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0
@@ -19,7 +20,10 @@ pypdf==6.5.0
 python-dotenv==1.2.4
 python-multipart==0.0.37
 sarvamai==0.1.52
+scikit-learn==1.10.0
+scipy==1.18.1
 starlette==1.11.2
+threadpoolctl==3.8.0
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 uvicorn==0.58.0

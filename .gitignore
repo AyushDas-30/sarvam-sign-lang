@@ -41,6 +41,8 @@ logs/
 
 # Model weights (publish only cleared weights via release)
 models/current/
+*.joblib.gz.b64
+frontend/public/vision-assets/
 models/checkpoints/
 models/mediapipe/
 *.task

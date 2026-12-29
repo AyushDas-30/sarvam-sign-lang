@@ -24,6 +24,7 @@ export interface CapabilitiesResponse {
   active_mode: ActiveMode;
   has_api_key: boolean;
   camera_recognition_available: boolean;
+  camera_source?: "local" | "browser";
   camera_status_reason: string | null;
   recognizable_labels: string[];
   manual_labels: string[];
@@ -52,6 +53,7 @@ export interface CapabilitiesResponse {
   privacy: {
     persist_audio: boolean;
     camera_frames_sent_to_cloud: boolean;
+    camera_landmarks_sent_to_server?: boolean;
     credentials_exposed_to_browser: boolean;
   };
 }

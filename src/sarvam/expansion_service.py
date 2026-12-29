@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any, Callable, Literal
 
 import httpx
-from pypdf import PdfReader
 
 from src.sarvam.client import SarvamService, _classify_sdk_error
 from src.sarvam.config import Settings
@@ -167,6 +166,14 @@ def validate_pdf_upload(
             code="invalid_document",
             recovery_action="Upload a valid, uncorrupted PDF file.",
         )
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:
+        raise UnsupportedOptionError(
+            "Document AI requires the optional PDF validation dependency.",
+            code="pdf_dependency_missing", http_status=503,
+            recovery_action="Install the project's requirements before using Document AI.",
+        ) from exc
     try:
         reader = PdfReader(io.BytesIO(pdf_bytes), strict=True)
         if reader.is_encrypted:

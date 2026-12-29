@@ -4,12 +4,12 @@
 
 SignSetu is a limited-vocabulary, two-way communication assistant for a college help desk. A Deaf student selects (or, in Phases 3–5, signs) deliberate isolated glosses, reviews and confirms the proposed sentence in English, Hindi, or Odia, and plays speech output via Bulbul. The staff member's spoken reply is transcribed via Saaras as a full caption first, then mapped strictly to rights-cleared local sign clips when available.
 
-> **Current status (28 Dec 2026):** Mock/offline software checks pass. Live CLI draft generation, Hindi/Odia translation, speech synthesis and human microphone transcription passed in English, Hindi and Odia before the meaning-review guard was added. All 20 final-prompt golden cases returned valid responses; independent meaning review is still pending. English playback listening and a live browser rehearsal remain pending. The teammate's reported private model `0.4.0-s01` uses 244 videos (180 accepted): 26/42 usable positives accepted correctly and 11/12 background samples rejected; one signer only. The older local `0.2.0-s01-local` bundle remains installed on Ayush's laptop; the newer bundle has not been reproduced here. Recognition is limited to five signs and requires manual review. No public verified sign clips. For live Sarvam, set `SARVAM_API_KEY`, `MOCK_SARVAM=false`, and `OFFLINE_DEMO_MODE=false` in local `.env`.
+> **Current status (29 Dec 2026):** Five-sign pilot model `0.7.1-both-hands` achieved 83.1% raw top-1 accuracy (51/65 usable positives accepted correctly; 9/12 background rejections) on held-out sessions of the same signer. No unseen-signer or physical hosted-camera accuracy claim. All four core Sarvam integrations and four optional integrations have recorded live smoke evidence; the optional integrations remain off by default. Human meaning review of all 20 golden cases, English playback review and final demo remain pending. The public repository contains no private model weights or verified sign clips.
 
 ## Architecture
 
 - **Frontend (Phase 2 & 5):** React 19 + TypeScript + Vite bound to `127.0.0.1:5173` (`frontend/src/`)
-- **Local service (Phase 1, 2 & 5):** FastAPI bound to `127.0.0.1:8000` (`src/app/main.py`)
+- **Service (Phase 1, 2 & 5):** FastAPI defaults to `127.0.0.1:8000` locally, and serves the same-origin UI and WebSocket on Render (`src/app/main.py`)
 - **Vision & ML (Phase 3–5):** OpenCV + MediaPipe Tasks (`hand_landmarker.task` + `pose_landmarker_lite.task` in gitignored `models/mediapipe/`) + shared `(30, 142)` feature contract + balanced Random Forest (`scikit-learn`) + `GestureDecisionEngine` (`Idle → Candidate → Accepted → Release`)
 - **Sarvam boundary (`src/sarvam/`):**
   - **Drafting & concept mapping:** `sarvam-105b-conversations` (`chat.completions`, JSON mode, bounded 384-token draft budget)
@@ -63,6 +63,20 @@ npm --prefix frontend run dev
 
 Open `http://127.0.0.1:5173` once both services are running.
 
+## Hosted browser camera (Render)
+
+The hosted service cannot access a visitor's webcam through server-side OpenCV. `CAMERA_MODE=browser` uses `getUserMedia` in the visitor's HTTPS browser and pinned, same-origin MediaPipe hand/pose detector assets. Only numeric hand landmarks and six shoulder/elbow/wrist coordinates go over `/vision`; images, facial points and audio are not uploaded by the camera path. The same server-side sliding window, classifier and confirmation/rejection gate produce the five supported sign tokens. Without a model, a clearly labeled webcam preview (no recognition or upload) and manual selection remain available.
+
+The Docker build includes public MediaPipe detector assets and scikit-learn; **it does not contain the trained classifier**. Do not commit, publish, upload to a third party, or distribute private weights without consent/authorization for that use. After confirming private server inference is permitted, the service owner can add private runtime secret files `metadata.json` and `model.joblib.gz.b64` in Render. From the authorized local bundle, create the latter locally (never Git):
+
+```powershell
+.\.venv\Scripts\python.exe -c "import base64,gzip,pathlib; p=pathlib.Path('models/current/0.7.1-both-hands'); (p/'model.joblib.gz.b64').write_bytes(base64.b64encode(gzip.compress((p/'model.joblib').read_bytes())))"
+```
+
+Set `MODEL_DIR=/etc/secrets`, `CAMERA_MODE=browser`, `PERSIST_AUDIO=false`, and keep optional features off. Render supports secret files at `/etc/secrets/<filename>` in runtime Docker services ([documentation](https://render.com/docs/docker-secrets)). This is not a public download; the service must load only trusted operator-provisioned artifacts because joblib uses pickle. If no authorized runtime classifier is installed, `/capabilities` intentionally reports recognition unavailable. It does not fabricate gestures or use unverified model files.
+
+On the deployed HTTPS site, open `/health` and `/capabilities`, check `camera_source=browser`, `camera_recognition_available=true` and the bundle version; allow camera access, perform signs, then stop and verify the camera light turns off. Browser inference and actual hardware acceptance are still required; Chrome/Edge recommended for the rehearsal. Public limits are `PUBLIC_REQUESTS_PER_MINUTE=30`, `PUBLIC_REQUEST_BUDGET=300` per server process and three in-flight paid requests. These are demo request bounds, not billing/production authentication guarantees.
+
 ## Meaning review before speech
 
 1. Select the intended sign tokens and choose the output language. Click **Review & Draft**.
@@ -88,11 +102,11 @@ The CLI full-conversation smoke can now stop at speech when meaning review is re
 | `POST /concepts` | Map caption strictly to rights-cleared local clips in `assets/sign_cards/manifest.json` |
 | `GET /sign-clips/{clip_id}` | Serve **only** rights-cleared, local manifest-listed sign clips (blocks path traversal) |
 | `DELETE /session` | Release resources, clear drafts/caches, remove temp directories |
-| `WS /vision` | Origin-checked local camera + recognition WebSocket (`start`, `stop`, `reset`, `ping`); falls back to `manual_selection` when model or camera is unavailable |
+| `WS /vision` | Origin-checked local or browser-landmark recognition WebSocket (`start`, `stop`, `reset`, `ping`); falls back to `manual_selection` when model or camera is unavailable |
 
 ## Privacy & Safety Defaults
 
-- Loopback-only binding (`127.0.0.1`) with strict CORS & WebSocket origin checks.
+- Local mode defaults to loopback-only binding (`127.0.0.1`). Hosted mode uses HTTPS and same-origin APIs, with origin checks and bounded live paid requests (not user authentication).
 - API key stays strictly in Python environment variables; never exposed to clients or logs.
 - `PERSIST_AUDIO=false` by default; no conversation history persisted; telemetry logs exclude message text, prompts, and transcripts.
 - Manual-only vocabulary is never reported as recognized signs.
@@ -140,7 +154,7 @@ nonzero when individual clips are rejected; inspect the report before training.
 
 A clean install uses `opencv-contrib-python` (required by MediaPipe), which
 also provides the OpenCV base modules. Avoid installing both OpenCV wheels in
-the same new environment. The private bundle loads from `models/current/`.
+the same new environment. Set `MODEL_DIR` to the actual versioned bundle directory, e.g. `models/current/0.7.1-both-hands`.
 Check `/capabilities` before starting the camera. See the measured
 [dataset](models/reports/phase3_video_extraction_report.json),
 [baseline](models/reports/phase4_baseline_report.json) and

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import type { SignSetuApiClient } from "../lib/api";
 import type { CapabilitiesResponse } from "../types/api";
+import * as browserCamera from "../lib/browserCamera";
 
 class FakeWebSocket {
   static OPEN = 1;
@@ -13,6 +14,7 @@ class FakeWebSocket {
 
   url: string;
   readyState = FakeWebSocket.CONNECTING;
+  bufferedAmount = 0;
   sent: string[] = [];
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
@@ -154,6 +156,53 @@ describe("Phase 5 live WS /vision integration", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("shows a real local preview even when the hosted classifier is absent, without sending frames", async () => {
+    const client = makeClient();
+    vi.mocked(client.getCapabilities).mockResolvedValue({ data: { ...CAPS_WITH_MODEL, camera_source: "browser", camera_recognition_available: false, recognizable_labels: [] }, meta: { latencyMs: 3 } });
+    const stop = vi.fn();
+    const track = { stop, addEventListener: vi.fn() };
+    const original = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: vi.fn(async () => ({ getTracks: () => [track], getVideoTracks: () => [track] })) } });
+    try {
+      const user = userEvent.setup();
+      render(<App apiClient={client} />);
+      await user.click(await screen.findByRole("button", { name: "Preview Camera (no recognition)" }));
+      expect(await screen.findByLabelText("Your browser webcam preview")).toBeInTheDocument();
+      expect(screen.getByText("Browser camera preview only — recognition unavailable")).toBeInTheDocument();
+      expect(FakeWebSocket.instances.flatMap(ws => ws.sent).some(msg => ["landmarks", "start"].includes(JSON.parse(msg).action))).toBe(false);
+      await user.click(screen.getByRole("button", { name: "Stop Camera" }));
+      expect(stop).toHaveBeenCalledTimes(1);
+    } finally {
+      if (original) Object.defineProperty(navigator, "mediaDevices", original);
+      else Reflect.deleteProperty(navigator, "mediaDevices");
+    }
+  });
+
+  it("uses the browser landmark stream when a hosted classifier is installed and aborts on stop", async () => {
+    const client = makeClient();
+    vi.mocked(client.getCapabilities).mockResolvedValue({ data: { ...CAPS_WITH_MODEL, camera_source: "browser" }, meta: { latencyMs: 3 } });
+    const release = vi.fn();
+    vi.spyOn(browserCamera, "startBrowserCamera").mockImplementation(async ({ signal, onStream, onFrame }) => {
+      signal.addEventListener("abort", release, { once: true });
+      onStream({} as MediaStream);
+      onFrame({ action: "landmarks", width: 640, height: 480, left: null, right: null, torso: null });
+    });
+    const user = userEvent.setup();
+    render(<App apiClient={client} />);
+    const start = await screen.findByRole("button", { name: "Start Browser Camera" });
+    await waitFor(() => expect(start).not.toBeDisabled());
+    await user.click(start);
+    const ws = FakeWebSocket.instances[0];
+    expect(ws.sent.map(msg => JSON.parse(msg))).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: "start", source: "browser", send_preview: false }),
+      { action: "landmarks", width: 640, height: 480, left: null, right: null, torso: null },
+    ]));
+    act(() => ws.emit({ event: "status", camera_active: true, camera_recognition_available: true }));
+    await user.click(screen.getByRole("button", { name: "Stop Camera" }));
+    expect(release).toHaveBeenCalledTimes(1);
   });
 
   it("handles start, deduped camera token, manual replace, suggest_review without auto-speak, and camera_lost", async () => {

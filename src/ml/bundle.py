@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import base64
+import gzip
+import io
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -172,8 +175,11 @@ def load_model_bundle(bundle_dir: Path, *, allow_synthetic: bool = False) -> Mod
         weights_path.relative_to(bundle_dir.resolve())
     except ValueError as exc:
         raise IncompatibleBundleError("Bundle weights_file escapes bundle directory.") from exc
-    if not weights_path.is_file():
-        raise IncompatibleBundleError(f"Missing model weights file: {weights_path}.")
+    # A deployment can provision a private text secret rather than baking
+    # weights into a public image/repository. Only trusted operator files are loaded.
+    encoded_path = weights_path.with_suffix(weights_path.suffix + ".gz.b64")
+    if not weights_path.is_file() and not encoded_path.is_file():
+        raise IncompatibleBundleError("Missing private model weights. Manual selection remains available.")
 
     labels = list(metadata.get("labels", []))
     if not labels:
@@ -183,7 +189,20 @@ def load_model_bundle(bundle_dir: Path, *, allow_synthetic: bool = False) -> Mod
     if "min_confidence" not in thresholds or "min_margin" not in thresholds:
         raise IncompatibleBundleError("Bundle metadata is missing validation-tuned rejection thresholds.")
 
-    classifier = joblib.load(weights_path)
+    if weights_path.is_file():
+        classifier = joblib.load(weights_path)
+    else:
+        try:
+            if encoded_path.stat().st_size > 8 * 1024 * 1024:
+                raise ValueError("Encoded secret too large")
+            encoded = base64.b64decode(encoded_path.read_bytes().strip(), validate=True)
+            with gzip.GzipFile(fileobj=io.BytesIO(encoded)) as compressed:
+                raw = compressed.read(16 * 1024 * 1024 + 1)
+            if len(raw) > 16 * 1024 * 1024:
+                raise ValueError("Decompressed model too large")
+            classifier = joblib.load(io.BytesIO(raw))
+        except Exception as exc:
+            raise IncompatibleBundleError("Private encoded model cannot be loaded.") from exc
     cls_labels = [str(c) for c in getattr(classifier, "classes_", [])]
     if cls_labels != labels:
         raise IncompatibleBundleError(

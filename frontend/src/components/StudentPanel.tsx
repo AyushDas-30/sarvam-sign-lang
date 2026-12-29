@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type {
   ActiveMode,
   CapabilitiesResponse,
@@ -34,6 +34,8 @@ interface StudentPanelProps {
   visionStatus: VisionStatusMessage | null;
   wsConnectionState: "connecting" | "connected" | "closed" | "unavailable";
   cameraActive: boolean;
+  cameraStarting: boolean;
+  browserStream: MediaStream | null;
   cameraPreviewUrl: string | null;
   visionState: "Idle" | "Candidate" | "Accepted" | "Review";
   visionTopCandidates: VisionTopCandidate[];
@@ -91,6 +93,8 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
   visionStatus,
   wsConnectionState,
   cameraActive,
+  cameraStarting,
+  browserStream,
   cameraPreviewUrl,
   visionState,
   visionTopCandidates,
@@ -201,6 +205,14 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
   const langInfo = languages[targetLang];
   const voices = langInfo?.voices ?? ["subhashree_or_customer"];
   const cameraAvailable = Boolean(capabilities?.camera_recognition_available);
+  const browserCamera = capabilities?.camera_source === "browser";
+  const previewRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const element = previewRef.current;
+    if (!element || !browserStream || !cameraActive) return;
+    element.srcObject = browserStream;
+    return () => { element.srcObject = null; };
+  }, [browserStream, cameraActive]);
   const cameraReason =
     visionStatus?.reason ||
     capabilities?.camera_status_reason ||
@@ -275,9 +287,9 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
           <strong>
             {cameraAvailable
               ? cameraActive
-                ? `Local camera active — State: ${visionState}`
-                : "Local camera recognition ready"
-              : "Camera recognition unavailable — Manual selection active"}
+                ? `${browserCamera ? "Browser" : "Local"} camera active - State: ${visionState}`
+                : cameraStarting ? "Starting browser camera" : `${browserCamera ? "Browser" : "Local"} camera recognition ready`
+              : browserCamera && cameraActive ? "Browser camera preview only — recognition unavailable" : "Camera recognition unavailable - Manual selection active"}
           </strong>
           <span>
             {cameraReason}
@@ -290,8 +302,14 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
               {visionNotice}
             </span>
           )}
+          {browserCamera && (
+            <span className="muted-note">{cameraAvailable ? "Starting the camera sends hand and shoulder/elbow/wrist landmarks to the demo server for recognition. Video stays in your browser. Stop any time or use manual input." : "Camera preview stays entirely in your browser; no frames or landmarks are sent, and no signs are recognized."}</span>
+          )}
           <div className="btn-row" style={{ marginTop: "0.35rem", alignItems: "center" }}>
-            {cameraAvailable && !cameraActive && (
+            {browserCamera && !cameraAvailable && !cameraActive && !cameraStarting && (
+              <button type="button" className="btn btn-sm" onClick={onStartCamera}>Preview Camera (no recognition)</button>
+            )}
+            {cameraAvailable && !cameraActive && !cameraStarting && (
               <>
                 <button
                   type="button"
@@ -299,7 +317,7 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
                   disabled={wsConnectionState !== "connected"}
                   onClick={onStartCamera}
                 >
-                  Start Local Camera
+                  {browserCamera ? "Start Browser Camera" : "Start Local Camera"}
                 </button>
                 <label
                   htmlFor="vision-confidence-slider"
@@ -319,7 +337,7 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
                 </label>
               </>
             )}
-            {cameraActive && (
+            {(cameraActive || cameraStarting) && (
               <button type="button" className="btn btn-sm btn-danger" onClick={onStopCamera}>
                 Stop Camera
               </button>
@@ -339,7 +357,10 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
       {cameraActive && (
         <div className="camera-preview-card" aria-label="Local camera preview">
           <div className="camera-preview-frame">
-            {cameraPreviewUrl ? (
+            {browserStream ? (
+              <video ref={previewRef} muted autoPlay playsInline aria-label="Your browser webcam preview"
+                className="camera-preview-img" style={{ transform: "scaleX(-1)" }} />
+            ) : cameraPreviewUrl ? (
               <img
                 src={cameraPreviewUrl}
                 alt="Local webcam preview showing framing area"
@@ -353,7 +374,7 @@ export const StudentPanel: React.FC<StudentPanelProps> = ({
           <div className="camera-live-meta">
             <div className="section-label">
               <span>Live Status: {visionState}</span>
-              <span className="muted-note">On-device only</span>
+              <span className="muted-note">{browserCamera ? "Images stay on device" : "On-device only"}</span>
             </div>
             <div className="btn-row" aria-label="Tracking validity indicators">
               <span className={`pill ${visionStatus?.validity?.left_hand ? "pill-live" : "pill-offline"}`}>

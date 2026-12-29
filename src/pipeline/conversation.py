@@ -70,7 +70,9 @@ class ConversationPipeline:
             "active_mode": self.settings.active_mode,
             "has_api_key": self.settings.has_api_key,
             "camera_recognition_available": bool(bundle_info["available"]),
-            "camera_status_reason": bundle_info["reason"],
+            "camera_source": self.settings.camera_mode,
+            "camera_status_reason": ("Hosted classifier is not provisioned. Use manual signs until an authorized model is installed."
+                                     if self.settings.camera_mode == "browser" and not bundle_info["available"] else bundle_info["reason"]),
             "recognizable_labels": list(bundle_info["recognizable_labels"]),  # Never list manual-only labels!
             "manual_labels": manual_vocab,
             "model_bundle": {
@@ -91,6 +93,7 @@ class ConversationPipeline:
             "privacy": {
                 "persist_audio": self.settings.persist_audio,
                 "camera_frames_sent_to_cloud": False,
+                "camera_landmarks_sent_to_server": self.settings.camera_mode == "browser",
                 "credentials_exposed_to_browser": False,
             },
         }

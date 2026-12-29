@@ -18,6 +18,14 @@ services:
         value: od-IN
       - key: APP_HOST
         value: "0.0.0.0"
+      - key: CAMERA_MODE
+        value: browser
+      - key: MODEL_DIR
+        value: /etc/secrets
+      - key: PUBLIC_REQUESTS_PER_MINUTE
+        value: "30"
+      - key: PUBLIC_REQUEST_BUDGET
+        value: "300"
       # Optional expansion endpoints stay OFF publicly until auth/quotas are added.
       - key: ENABLE_PRISM
         value: "false"

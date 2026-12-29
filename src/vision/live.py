@@ -15,6 +15,7 @@ import base64
 import collections
 import threading
 import time
+from functools import lru_cache
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -95,6 +96,11 @@ class LiveVisionStats:
         }
 
 
+@lru_cache(maxsize=4)
+def _cached_bundle(model_dir: Path, allow_synthetic: bool, _fingerprint: tuple) -> ModelBundle:
+    return load_model_bundle(model_dir, allow_synthetic=allow_synthetic)
+
+
 def inspect_model_bundle_status(model_dir: Path, *, allow_synthetic: bool = False) -> dict[str, Any]:
     """Check whether `model_dir` holds a valid, compatible, non-synthetic model bundle."""
     if not model_dir.exists() or not any(model_dir.iterdir()):
@@ -109,7 +115,11 @@ def inspect_model_bundle_status(model_dir: Path, *, allow_synthetic: bool = Fals
             "model_type": None,
         }
     try:
-        bundle = load_model_bundle(model_dir, allow_synthetic=allow_synthetic)
+        # Cache trusted local artifacts by file identity/mtime; never repeatedly
+        # deserialize a forest on every public capabilities or websocket request.
+        fingerprint = tuple(sorted((p.name, p.stat().st_mtime_ns, p.stat().st_size)
+                                  for p in model_dir.iterdir() if p.is_file()))
+        bundle = _cached_bundle(model_dir, allow_synthetic, fingerprint)
     except IncompatibleBundleError as exc:
         return {
             "available": False,
@@ -679,6 +689,10 @@ class VisionSessionManager:
     def get(self, session_id: str) -> Optional[LiveVisionRunner]:
         with self._lock:
             return self._runners.get(session_id)
+
+    def count(self) -> int:
+        with self._lock:
+            return len(self._runners)
 
     def stop_session(self, session_id: str) -> dict[str, Any]:
         with self._lock:

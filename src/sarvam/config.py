@@ -147,6 +147,10 @@ class Settings:
 
     app_host: str = "127.0.0.1"
     app_port: int = 8000
+    camera_mode: Literal["local", "browser"] = "local"
+    # Public demo limits are process-wide and intentionally conservative.
+    public_requests_per_minute: int = 30
+    public_request_budget: int = 300
     allowed_origins: tuple[str, ...] = (
         "http://localhost:5173",
         "http://127.0.0.1:5173",
@@ -166,6 +170,10 @@ class Settings:
     campus_vocab_path: Path = field(default=CAMPUS_VOCAB_PATH)
 
     def __post_init__(self) -> None:
+        if self.camera_mode not in {"local", "browser"}:
+            raise ValueError("CAMERA_MODE must be local or browser.")
+        if self.public_requests_per_minute < 1 or self.public_request_budget < 1:
+            raise ValueError("Public request limits must be positive.")
         for name in ("prism_confidence_threshold", "faq_min_similarity"):
             value = getattr(self, name)
             if not math.isfinite(value) or not 0 < value <= 1:
@@ -270,6 +278,9 @@ def load_settings(dotenv_path: Path | None = None) -> Settings:
         faq_min_similarity=float(os.getenv("FAQ_MIN_SIMILARITY", "0.35")),
         app_host=os.getenv("APP_HOST", "127.0.0.1").strip(),
         app_port=int(os.getenv("APP_PORT", "8000")),
+        camera_mode=os.getenv("CAMERA_MODE", "local").strip(),
+        public_requests_per_minute=int(os.getenv("PUBLIC_REQUESTS_PER_MINUTE", "30")),
+        public_request_budget=int(os.getenv("PUBLIC_REQUEST_BUDGET", "300")),
         allowed_origins=allowed_origins,
         timeout_seconds=float(os.getenv("SARVAM_TIMEOUT_SECONDS", "15")),
         max_audio_bytes=int(os.getenv("MAX_AUDIO_BYTES", str(5 * 1024 * 1024))),

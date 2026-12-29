@@ -14,6 +14,7 @@ import {
   type SignSetuApiClient,
 } from "./lib/api";
 import { base64AudioToBlobUrl, type WavEncodeResult } from "./lib/audio";
+import { startBrowserCamera } from "./lib/browserCamera";
 import {
   appendToken,
   clearTokens,
@@ -79,6 +80,17 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   >("connecting");
   const [wsRetryTick, setWsRetryTick] = useState(0);
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraStarting, setCameraStarting] = useState(false);
+  const [browserStream, setBrowserStream] = useState<MediaStream | null>(null);
+  const browserCameraRef = useRef<AbortController | null>(null);
+  const browserPreviewOnlyRef = useRef(false);
+  const stopBrowserCamera = useCallback(() => {
+    browserCameraRef.current?.abort();
+    browserCameraRef.current = null;
+    browserPreviewOnlyRef.current = false;
+    setBrowserStream(null);
+    setCameraStarting(false);
+  }, []);
   const [cameraPreviewUrl, setCameraPreviewUrl] = useState<string | null>(null);
   const [visionState, setVisionState] = useState<"Idle" | "Candidate" | "Accepted" | "Review">("Idle");
   const [visionTopCandidates, setVisionTopCandidates] = useState<VisionTopCandidate[]>([]);
@@ -284,11 +296,14 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
           setVisionStatus(parsed);
 
           if (parsed.event === "status") {
+            if (browserPreviewOnlyRef.current) return;
             if (typeof parsed.camera_active === "boolean") {
               setCameraActive(parsed.camera_active);
+                if (parsed.camera_active) setCameraStarting(false);
+                else if (parsed.camera_recognition_available === false) stopBrowserCamera();
             }
             if (parsed.camera_active) {
-              setVisionNotice("Camera active — perform deliberate signs with brief release between repeats.");
+                setVisionNotice("Camera active - perform deliberate signs with brief release between repeats.");
             }
           } else if (parsed.event === "candidate") {
             setVisionReviewSuggested(false);
@@ -321,6 +336,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
             setVisionReviewSuggested(true);
             setVisionNotice("Pause detected — review tokens and press Review & Draft (never auto-speaks).");
           } else if (parsed.event === "camera_lost" || parsed.event === "error") {
+              stopBrowserCamera();
             setCameraActive(false);
             setCameraPreviewUrl(null);
             setVisionState("Idle");
@@ -328,6 +344,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
               parsed.reason || "Camera lost — continuing safely with manual selection.",
             );
           } else if (parsed.event === "stopped") {
+              stopBrowserCamera();
             setCameraActive(false);
             setCameraPreviewUrl(null);
             setVisionState("Idle");
@@ -341,15 +358,13 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       };
       ws.onerror = () => {
         if (!cancelled) {
-          setCameraActive(false);
-          setCameraPreviewUrl(null);
+          if (!browserPreviewOnlyRef.current) { stopBrowserCamera(); setCameraActive(false); setCameraPreviewUrl(null); }
           setWsConnectionState("unavailable");
         }
       };
       ws.onclose = () => {
         if (!cancelled) {
-          setCameraActive(false);
-          setCameraPreviewUrl(null);
+          if (!browserPreviewOnlyRef.current) { stopBrowserCamera(); setCameraActive(false); setCameraPreviewUrl(null); }
           setWsConnectionState("closed");
         }
       };
@@ -358,6 +373,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     }
     return () => {
       cancelled = true;
+      stopBrowserCamera();
       if (wsRef.current === ws) {
         wsRef.current = null;
       }
@@ -370,7 +386,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         ws.close();
       }
     };
-  }, [client.baseUrl, disableWebSocket, activeMode, wsRetryTick, sessionId]);
+  }, [client.baseUrl, disableWebSocket, activeMode, wsRetryTick, sessionId, stopBrowserCamera]);
 
   // Mark any active draft stale and abort in-flight draft requests on every edit/language change (T06)
   const invalidateActiveDraft = useCallback(
@@ -456,9 +472,67 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   cameraTokenHandlerRef.current = handleCameraAccepted;
 
   const handleStartCamera = useCallback(() => {
+    // Even before an authorized hosted classifier is installed, a visitor can
+    // check webcam permission/framing using a clearly labeled local-only preview.
+    if (capabilities?.camera_source === "browser" && !capabilities.camera_recognition_available) {
+      if (browserCameraRef.current) return;
+      const controller = new AbortController();
+      browserCameraRef.current = controller;
+      browserPreviewOnlyRef.current = true;
+      setCameraStarting(true);
+      setVisionNotice("Allow camera access for a preview only; no recognition or upload.");
+      if (!navigator.mediaDevices?.getUserMedia) {
+        stopBrowserCamera(); setVisionNotice("Camera requires HTTPS and a supported browser."); return;
+      }
+      void navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false }).then(stream => {
+        const release = () => stream.getTracks().forEach(track => track.stop());
+        if (controller.signal.aborted) { release(); return; }
+        controller.signal.addEventListener("abort", release, { once: true });
+        stream.getVideoTracks().forEach(track => track.addEventListener("ended", () => {
+          if (!controller.signal.aborted) {
+            stopBrowserCamera(); setCameraActive(false); setVisionNotice("Preview camera disconnected.");
+          }
+        }, { once: true }));
+        setBrowserStream(stream); setCameraStarting(false); setCameraActive(true);
+        setVisionNotice("Preview only. Sign recognition requires a private hosted classifier; manual input remains available.");
+      }).catch(error => {
+        if (!controller.signal.aborted) { stopBrowserCamera(); setVisionNotice(`${String(error)} — manual input remains available.`); }
+      });
+      return;
+    }
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       setVisionNotice("Vision WebSocket is not connected. Reconnect or use manual selection.");
+      return;
+    }
+    if (capabilities?.camera_source === "browser") {
+      if (browserCameraRef.current) return;
+      const controller = new AbortController();
+      browserCameraRef.current = controller;
+      setCameraStarting(true);
+      setVisionNotice("Allow browser camera access. Loading on-device landmark detectors…");
+      const fail = (error: Error) => {
+        if (controller.signal.aborted || browserCameraRef.current !== controller) return;
+        stopBrowserCamera();
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ action: "stop" }));
+        setCameraActive(false);
+        setVisionNotice(`${error.message} Manual selection remains available.`);
+      };
+      void startBrowserCamera({
+        signal: controller.signal,
+        onStream: stream => {
+          if (controller.signal.aborted || ws.readyState !== WebSocket.OPEN) { stopBrowserCamera(); return; }
+          setBrowserStream(stream);
+          ws.send(JSON.stringify({ action: "start", source: "browser", session_id: sessionIdRef.current,
+            send_preview: false, min_confidence: minConfidence }));
+        },
+        onFrame: frame => {
+          if (!controller.signal.aborted && ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 16384) {
+            ws.send(JSON.stringify(frame));
+          }
+        },
+        onError: fail,
+      }).catch(fail);
       return;
     }
     setVisionNotice("Starting local camera…");
@@ -473,11 +547,13 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         min_confidence: minConfidence,
       }),
     );
-  }, [minConfidence]);
+  }, [minConfidence, capabilities?.camera_source, capabilities?.camera_recognition_available, stopBrowserCamera]);
 
   const handleStopCamera = useCallback(() => {
+    const wasPreviewOnly = browserPreviewOnlyRef.current;
+    stopBrowserCamera();
     const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
+    if (!wasPreviewOnly && ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ action: "stop" }));
     }
     setCameraActive(false);
@@ -486,7 +562,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     setVisionTopCandidates([]);
     setVisionReviewSuggested(false);
     setVisionNotice("Camera stopped. Manual selection remains active.");
-  }, []);
+  }, [stopBrowserCamera]);
 
   const handleUndo = useCallback(() => {
     const next = undoLastToken(bufferRef.current);
@@ -1245,6 +1321,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
             visionStatus={visionStatus}
             wsConnectionState={wsConnectionState}
             cameraActive={cameraActive}
+            cameraStarting={cameraStarting}
+            browserStream={browserStream}
             cameraPreviewUrl={cameraPreviewUrl}
             visionState={visionState}
             visionTopCandidates={visionTopCandidates}
