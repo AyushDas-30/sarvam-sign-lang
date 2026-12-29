@@ -370,7 +370,7 @@ describe("SignSetu Phase 2 Interface", () => {
     expect(screen.getAllByText(/No caption was invented/i).length).toBeGreaterThanOrEqual(1);
   });
 
-  it("T13: offline demo mode disables live draft/speak and displays explicit offline labels", async () => {
+  it("T13: offline demo mode disables live drafting without rendering curated examples", async () => {
     const offlineCaps: CapabilitiesResponse = { ...MOCK_CAPS, active_mode: "offline_demo" };
     const client = makeFakeClient({
       getCapabilities: vi.fn(async () => ({ data: offlineCaps, meta: { latencyMs: 2 } })),
@@ -378,12 +378,14 @@ describe("SignSetu Phase 2 Interface", () => {
 
     render(<App apiClient={client} disableWebSocket />);
     expect(await screen.findByText(/Offline Demo Mode is active/i)).toBeInTheDocument();
-    expect(screen.getByText(/OFFLINE DEMO · Not live/i)).toBeInTheDocument();
-    expect(screen.getByText(/live_recognition: false · live_synthesis: false/i)).toBeInTheDocument();
+    expect(screen.getByText(/OFFLINE DEMO \(no live AI\)/i)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Offline Curated Examples/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /Developer diagnostics/i })).not.toBeInTheDocument();
+    expect(client.getOfflineExamples).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /Review & Draft/i })).toBeDisabled();
   });
 
-  it("T14/T15: supports keyboard Clear confirmation, manual reply fallback, and session teardown", async () => {
+  it("T14: supports keyboard Clear confirmation and manual reply fallback without developer controls", async () => {
     const user = userEvent.setup();
     const client = makeFakeClient();
     render(<App apiClient={client} disableWebSocket />);
@@ -410,15 +412,23 @@ describe("SignSetu Phase 2 Interface", () => {
     await user.click(screen.getByRole("button", { name: "Show Caption" }));
     expect(await screen.findByText("Please go to room 204")).toBeInTheDocument();
 
-    // Developer panel starts collapsed, opens, and closes session cleanly (DELETE /session)
-    const devToggle = screen.getByRole("button", { name: /Developer Diagnostics/i });
-    expect(devToggle).toHaveAttribute("aria-expanded", "false");
-    await user.click(devToggle);
-    await user.click(screen.getByRole("button", { name: /Close Session & Clear Temp Data/i }));
-    await waitFor(() => {
-      expect(client.closeSession).toHaveBeenCalledTimes(1);
+    // Internal example and developer panels must not appear in normal operation.
+    expect(screen.queryByRole("heading", { name: /Offline Curated Examples/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Developer Diagnostics/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Close Session & Clear Temp Data/i })).not.toBeInTheDocument();
+    expect(client.getOfflineExamples).not.toHaveBeenCalled();
+  });
+
+  it("omits internal panels in live mode", async () => {
+    const liveCaps: CapabilitiesResponse = { ...MOCK_CAPS, active_mode: "live" };
+    const client = makeFakeClient({
+      getCapabilities: vi.fn(async () => ({ data: liveCaps, meta: { latencyMs: 2 } })),
     });
-    expect(await screen.findByText(/Session cleared and temporary data removed/i)).toBeInTheDocument();
+    render(<App apiClient={client} disableWebSocket />);
+    expect(await screen.findByText(/LIVE SARVAM API/i)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Offline Curated Examples/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Developer Diagnostics/i })).not.toBeInTheDocument();
+    expect(client.getOfflineExamples).not.toHaveBeenCalled();
   });
 
   it("asks explicit consent before enabling microphone push-to-talk recording", async () => {

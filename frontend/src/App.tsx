@@ -1,9 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DevDiagnosticsPanel } from "./components/DevDiagnosticsPanel";
 import { ExpansionToolsPanel } from "./components/ExpansionToolsPanel";
 import { FullTextModal } from "./components/FullTextModal";
 import { IconShield, IconWarning } from "./components/Icons";
-import { OfflineExamplesPanel } from "./components/OfflineExamplesPanel";
 import { StaffPanel, type StaffErrorState } from "./components/StaffPanel";
 import { StudentPanel, type StudentErrorState } from "./components/StudentPanel";
 import {
@@ -25,19 +23,15 @@ import {
   replaceTokenAt,
   resolvedCameraEventIds,
   setBufferTargetLang,
-  setTokensFromGlosses,
   undoLastToken,
 } from "./lib/buffer";
 import type {
   ActiveMode,
   CapabilitiesResponse,
   ConceptLookupResponse,
-  DiagnosticEvent,
   DictateResponse,
   DraftResponse,
-  OfflineExample,
   STTResponse,
-  VisionStats,
   VisionStatusMessage,
   VisionTopCandidate,
 } from "./types/api";
@@ -47,15 +41,6 @@ function makeSessionId(): string {
     return `ui-${crypto.randomUUID().slice(0, 12)}`;
   }
   return `ui-${Math.random().toString(36).slice(2, 14)}`;
-}
-
-function nowTimeLabel(): string {
-  return new Date().toLocaleTimeString("en-IN", {
-    hour12: false,
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
 }
 
 export interface AppProps {
@@ -69,11 +54,10 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     [apiClient],
   );
 
-  const [sessionId, setSessionId] = useState<string>(() => makeSessionId());
+  const [sessionId] = useState<string>(() => makeSessionId());
   const [capabilities, setCapabilities] = useState<CapabilitiesResponse | null>(null);
   const [activeMode, setActiveMode] = useState<ActiveMode | "unreachable">("mock");
   const [bootError, setBootError] = useState<string | null>(null);
-  const [offlineExamples, setOfflineExamples] = useState<OfflineExample[]>([]);
   const [visionStatus, setVisionStatus] = useState<VisionStatusMessage | null>(null);
   const [wsConnectionState, setWsConnectionState] = useState<
     "connecting" | "connected" | "closed" | "unavailable"
@@ -96,7 +80,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   const [visionTopCandidates, setVisionTopCandidates] = useState<VisionTopCandidate[]>([]);
   const [visionReviewSuggested, setVisionReviewSuggested] = useState(false);
   const [visionNotice, setVisionNotice] = useState<string | null>(null);
-  const [visionStats, setVisionStats] = useState<VisionStats | null>(null);
   const [minConfidence, setMinConfidence] = useState<number>(0.45);
   const wsRef = useRef<WebSocket | null>(null);
   const sessionIdRef = useRef("");
@@ -145,10 +128,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   const [conceptsLoading, setConceptsLoading] = useState(false);
   const [staffError, setStaffError] = useState<StaffErrorState | null>(null);
 
-  // Safe non-content telemetry log
-  const [diagnostics, setDiagnostics] = useState<DiagnosticEvent[]>([]);
-  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
-
   // Guards against late/stale async draft responses overwriting newer edits (T06)
   const draftSeqRef = useRef(0);
   const speechSeqRef = useRef(0);
@@ -162,20 +141,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   useEffect(() => {
     audioUrlRef.current = audioUrl;
   }, [audioUrl]);
-
-  const addDiag = useCallback(
-    (entry: Omit<DiagnosticEvent, "id" | "timestamp">) => {
-      setDiagnostics((prev) => [
-        {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          timestamp: nowTimeLabel(),
-          ...entry,
-        },
-        ...prev.slice(0, 29),
-      ]);
-    },
-    [],
-  );
 
   const revokeAudioUrl = useCallback(() => {
     speechSeqRef.current += 1;
@@ -202,20 +167,14 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     };
   }, []);
 
-  // Load capabilities + offline examples on mount
+  // Load capabilities on mount
   const loadBackendMetadata = useCallback(async () => {
     const controller = new AbortController();
     setBootError(null);
     try {
-      const { data: caps, meta } = await client.getCapabilities(controller.signal);
+      const { data: caps } = await client.getCapabilities(controller.signal);
       setCapabilities(caps);
       setActiveMode(caps.active_mode);
-      addDiag({
-        operation: "GET /capabilities",
-        status: "ok",
-        latencyMs: meta.latencyMs,
-        mode: caps.active_mode,
-      });
 
       const defaultLang = caps.default_target_lang || "od-IN";
       if (caps.model_bundle?.thresholds?.min_confidence) {
@@ -224,13 +183,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       setBuffer((prev) => (prev.tokens.length === 0 && prev.revision === 0 ? { ...prev, targetLang: defaultLang } : prev));
       const allowedVoices = caps.languages[defaultLang]?.voices ?? ["subhashree_or_customer"];
       setVoice((prev) => (allowedVoices.includes(prev) ? prev : allowedVoices[0]));
-
-      try {
-        const { data: ex } = await client.getOfflineExamples(controller.signal);
-        setOfflineExamples(ex.examples);
-      } catch {
-        // Offline examples remain optional if endpoint absent
-      }
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       setActiveMode("unreachable");
@@ -239,14 +191,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
           ? err.message
           : "Local FastAPI service is unreachable on 127.0.0.1:8000.",
       );
-      addDiag({
-        operation: "GET /capabilities",
-        status: "error",
-        latencyMs: 0,
-        note: "service_unreachable",
-      });
     }
-  }, [client, addDiag]);
+  }, [client]);
 
   useEffect(() => {
     void loadBackendMetadata();
@@ -276,9 +222,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         try {
           const parsed = JSON.parse(String(event.data)) as VisionStatusMessage;
           if (parsed.session_id && parsed.session_id !== sessionIdRef.current) return;
-          if (parsed.stats) {
-            setVisionStats(parsed.stats);
-          }
           if (parsed.top_candidates) {
             setVisionTopCandidates(parsed.top_candidates);
           }
@@ -400,7 +343,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       setDraftStale((prev) => (draft ? true : prev));
       setMeaningConfirmed(false);
       setStudentError(null);
-      setSessionNotice(null);
       revokeAudioUrl();
 
       // Best-effort sync of edit to backend session buffer so server revision advances too.
@@ -674,7 +616,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     if (activeMode === "offline_demo" || activeMode === "unreachable") {
       setStudentError({
         message: "Live/mock drafting is unavailable in the current mode.",
-        recovery: "Inspect the labeled Offline Examples below or start the local backend.",
+        recovery: "Reconnect to the backend to resume drafting.",
       });
       return;
     }
@@ -701,7 +643,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       editQueueRef.current = sync.catch(() => undefined);
       const synced = await sync;
       if (!synced || requestSeq !== draftSeqRef.current || sessionIdRef.current !== sessionId) return;
-      const { data, meta } = await client.createDraft(
+      const { data } = await client.createDraft(
         {
           session_id: sessionId,
           glosses,
@@ -715,13 +657,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
 
       // Ignore stale responses if the user edited tokens or switched language mid-flight (T06).
       if (requestSeq !== draftSeqRef.current || bufferRevisionRef.current !== requestedRevision) {
-        addDiag({
-          operation: "POST /draft",
-          status: "stale_ignored",
-          latencyMs: meta.latencyMs,
-          mode: data.mode,
-          note: `reqRev=${requestedRevision}`,
-        });
         return;
       }
 
@@ -730,21 +665,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       setOverrideText(data.translated_text);
       setSourceEdit(data.source_sentence);
       setMeaningConfirmed(false);
-      addDiag({
-        operation: "POST /draft",
-        status: "ok",
-        latencyMs: meta.latencyMs,
-        cacheHit: data.cache_hit,
-        mode: data.mode,
-      });
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
-        addDiag({
-          operation: "POST /draft",
-          status: "stale_ignored",
-          latencyMs: 0,
-          note: "aborted_on_edit",
-        });
         return;
       }
       if (requestSeq !== draftSeqRef.current) return;
@@ -753,12 +675,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
           message: err.message,
           recovery: err.recoveryAction,
           code: err.code,
-        });
-        addDiag({
-          operation: "POST /draft",
-          status: "error",
-          latencyMs: 0,
-          note: err.code,
         });
       } else {
         setStudentError({
@@ -781,7 +697,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     sessionId,
     contextNote,
     formal,
-    addDiag,
   ]);
 
   const playAudioUrl = useCallback(async (url: string) => {
@@ -820,7 +735,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     setStudentError(null);
     revokeAudioUrl();
     try {
-      const {data, meta} = await client.reviewDraft({
+      const {data} = await client.reviewDraft({
         session_id: sessionId, draft_id: draft.draft_id, revision: draft.revision,
         source_sentence: sourceEdit.trim(), translated_text: overrideText.trim(), meaning_confirmed: true,
       });
@@ -830,7 +745,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       setSourceEdit(data.source_sentence);
       setOverrideText(data.translated_text);
       setMeaningConfirmed(false);
-      addDiag({operation: "POST /draft/review", status: "ok", latencyMs: meta.latencyMs, mode: data.mode});
     } catch (err) {
       if (!isCurrent()) return;
       setMeaningConfirmed(false);
@@ -841,7 +755,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       if (isCurrent()) setDraftLoading(false);
     }
   }, [draft, draftStale, draftLoading, meaningConfirmed, sourceEdit, overrideText,
-      sessionId, client, revokeAudioUrl, addDiag]);
+      sessionId, client, revokeAudioUrl]);
 
   // Explicit Confirm & Speak
   const handleConfirmAndSpeak = useCallback(async () => {
@@ -862,7 +776,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     setStudentError(null);
     setPlaybackError(null);
     try {
-      const { data, meta } = await client.speakDraft({
+      const { data } = await client.speakDraft({
         session_id: sessionId,
         draft_id: draft.draft_id,
         revision: draft.revision,
@@ -872,13 +786,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       });
 
       if (!isCurrent()) return;
-      addDiag({
-        operation: "POST /speak",
-        status: "ok",
-        latencyMs: meta.latencyMs,
-        cacheHit: data.cache_hit,
-        mode: data.mode,
-      });
 
       const url = base64AudioToBlobUrl(data.audio_base64, data.mime_type || "audio/wav");
       if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
@@ -895,12 +802,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
           message: err.message,
           recovery: err.recoveryAction,
           code: err.code,
-        });
-        addDiag({
-          operation: "POST /speak",
-          status: "error",
-          latencyMs: 0,
-          note: err.code,
         });
       } else {
         setPlaybackError("Speech synthesis failed. Your text remains readable.");
@@ -921,7 +822,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     audioCacheKey,
     playAudioUrl,
     client,
-    addDiag,
   ]);
 
   const handleReplay = useCallback(() => {
@@ -941,28 +841,14 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       const seq = ++conceptSeqRef.current;
       setConceptsLoading(true);
       try {
-        const { data, meta } = await client.lookupConcepts({
+        const { data } = await client.lookupConcepts({
           caption: captionText,
           vocabulary_version: capabilities?.manifest_version,
         });
         if (seq !== conceptSeqRef.current) return;
         setConceptsResult(data);
-        addDiag({
-          operation: "POST /concepts",
-          status: "ok",
-          latencyMs: meta.latencyMs,
-          mode: data.mode,
-        });
       } catch (err) {
         if (seq !== conceptSeqRef.current) return;
-        if (err instanceof ApiClientError) {
-          addDiag({
-            operation: "POST /concepts",
-            status: "error",
-            latencyMs: 0,
-            note: err.code,
-          });
-        }
         // Full caption stays visible even when concept lookup fails (guide.md §3).
         setConceptsResult({
           caption: captionText,
@@ -977,7 +863,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         if (seq === conceptSeqRef.current) setConceptsLoading(false);
       }
     },
-    [activeMode, client, capabilities?.manifest_version, addDiag],
+    [activeMode, client, capabilities?.manifest_version],
   );
 
   // Reverse Turn: Submit WAV audio to Saaras /caption
@@ -992,7 +878,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       setCaptionLoading(true);
       setStaffError(null);
       try {
-        const { data, meta } = await client.captionAudio({
+        const { data } = await client.captionAudio({
           audioBlob: wav.blob,
           filename,
           session_id: sessionId,
@@ -1002,12 +888,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         if (seq !== captionSeqRef.current || sessionIdRef.current !== sessionId) return;
         setCaptionResult(data);
         setManualCaptionText(null);
-        addDiag({
-          operation: "POST /caption",
-          status: "ok",
-          latencyMs: meta.latencyMs,
-          mode: data.mode,
-        });
         await runConceptLookup(data.transcript);
       } catch (err) {
         if (seq !== captionSeqRef.current || sessionIdRef.current !== sessionId) return;
@@ -1015,12 +895,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
           setStaffError({
             message: err.message,
             recovery: err.recoveryAction,
-          });
-          addDiag({
-            operation: "POST /caption",
-            status: "error",
-            latencyMs: 0,
-            note: err.code,
           });
         } else {
           setStaffError({
@@ -1032,7 +906,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         if (seq === captionSeqRef.current) setCaptionLoading(false);
       }
     },
-    [client, sessionId, addDiag, runConceptLookup],
+    [client, sessionId, runConceptLookup],
   );
 
   const handleSubmitDictateWav = useCallback(
@@ -1046,7 +920,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       setDictateLoading(true);
       setStaffError(null);
       try {
-        const { data, meta } = await client.dictateAudio({
+        const { data } = await client.dictateAudio({
           audioBlob: wav.blob,
           filename,
           session_id: sessionId,
@@ -1056,13 +930,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         });
         if (seq !== captionSeqRef.current || sessionIdRef.current !== sessionId) return;
         setDictateResult(data);
-        addDiag({
-          operation: "POST /dictate",
-          status: "ok",
-          latencyMs: meta.latencyMs,
-          mode: data.mode,
-          note: data.degraded ? `degraded:${data.degraded}` : undefined,
-        });
       } catch (err) {
         if (seq !== captionSeqRef.current || sessionIdRef.current !== sessionId) return;
         setStaffError(
@@ -1074,7 +941,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         if (seq === captionSeqRef.current) setDictateLoading(false);
       }
     },
-    [client, sessionId, addDiag],
+    [client, sessionId],
   );
 
   const handleManualCaptionSubmit = useCallback(
@@ -1105,96 +972,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
     setConceptsResult(null);
     setStaffError(null);
   }, []);
-
-  // Inspect offline example without claiming live recognition or synthesis
-  const handleLoadOfflineExample = useCallback(
-    (ex: OfflineExample) => {
-      setBuffer((prev) => setTokensFromGlosses(prev, ex.glosses, ex.target_lang));
-      setDraft(null);
-      setDraftStale(false);
-      setOverrideText("");
-    setSourceEdit("");
-    setMeaningConfirmed(false);
-      revokeAudioUrl();
-      setCaptionResult(null);
-      setManualCaptionText(`${ex.staff_reply_caption} (Offline example — not live transcription)`);
-      setConceptsResult({
-        caption: ex.staff_reply_caption,
-        vocabulary_version: "offline_demo",
-        clips: [],
-        unsupported_spans: ex.unsupported_spans,
-        show_caption_only: true,
-        reason: ex.disclaimer,
-        mode: "offline_demo",
-      });
-      setSessionNotice(`Loaded offline example "${ex.label}". No live AI or audio was used.`);
-    },
-    [revokeAudioUrl],
-  );
-
-  // Close & reset session (T12, T15)
-  const handleCloseSession = useCallback(async () => {
-    const oldId = sessionIdRef.current;
-    const oldEdits = editQueueRef.current;
-    const nextId = makeSessionId();
-    sessionIdRef.current = nextId;
-    editQueueRef.current = Promise.resolve();
-    draftSeqRef.current += 1;
-    captionSeqRef.current += 1;
-    conceptSeqRef.current += 1;
-    draftAbortRef.current?.abort();
-    revokeAudioUrl();
-    setDraft(null);
-    setDraftStale(false);
-    setDraftLoading(false);
-    setOverrideText("");
-    setSourceEdit("");
-    setMeaningConfirmed(false);
-    setContextNote("");
-    setFormal(false);
-    setStudentError(null);
-    setCaptionResult(null);
-    setDictateResult(null);
-    setDictateLoading(false);
-    setManualCaptionText(null);
-    setConceptsResult(null);
-    setCaptionLoading(false);
-    setConceptsLoading(false);
-    setStaffError(null);
-    setCameraActive(false);
-    setCameraPreviewUrl(null);
-    setVisionStatus(null);
-    setVisionStats(null);
-    setVisionState("Idle");
-    setVisionTopCandidates([]);
-    setVisionReviewSuggested(false);
-    setVisionNotice(null);
-    setFullTextOpen(false);
-    const next = createInitialBuffer(capabilities?.default_target_lang || "od-IN");
-    bufferRef.current = next;
-    bufferRevisionRef.current = next.revision;
-    setBuffer(next);
-    setSessionId(nextId);
-    setSessionNotice("New session started. Checking previous session cleanup.");
-    if (activeMode !== "unreachable") {
-      try {
-        await oldEdits;
-        const { data, meta } = await client.closeSession(oldId);
-        if (sessionIdRef.current !== nextId) return;
-        addDiag({
-          operation: "DELETE /session", status: data.devices_released ? "ok" : "error",
-          latencyMs: meta.latencyMs, note: data.devices_released ? "cleared_and_released" : "release_unconfirmed",
-        });
-        setSessionNotice(data.devices_released ? "Session cleared and temporary data removed." : "New session started. Previous device release could not be confirmed.");
-      } catch {
-        if (sessionIdRef.current === nextId) setSessionNotice("New session started. Previous backend cleanup could not be confirmed.");
-      }
-    } else {
-      setSessionNotice("New local session started; backend unavailable for cleanup.");
-    }
-  }, [revokeAudioUrl, capabilities?.default_target_lang, activeMode, client, addDiag]);
-
-  const handleNewSession = handleCloseSession;
 
   // Global keyboard shortcuts (Alt+D Draft, Alt+S Speak, Alt+Z Undo, Alt+R Replay)
   useEffect(() => {
@@ -1300,16 +1077,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
               <strong>Offline Demo Mode is active</strong>
               <span>
                 Live drafting, translation, speech synthesis, and microphone captioning are disabled.
-                Use the labeled Offline Curated Examples below.
+                Reconnect to a live or mock backend to resume.
               </span>
-            </div>
-          </div>
-        )}
-
-        {sessionNotice && (
-          <div className="banner banner-success" role="status" aria-live="polite">
-            <div className="banner-body">
-              <span>{sessionNotice}</span>
             </div>
           </div>
         )}
@@ -1421,25 +1190,6 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
           activeMode={activeMode}
           docAiEnabled={Boolean(capabilities?.features?.doc_ai)}
           faqEnabled={Boolean(capabilities?.features?.faq_embeddings)}
-        />
-
-        <OfflineExamplesPanel
-          examples={offlineExamples}
-          unreachable={activeMode === "unreachable"}
-          defaultOpen={activeMode === "offline_demo" || activeMode === "unreachable"}
-          onLoadExample={handleLoadOfflineExample}
-        />
-
-        <DevDiagnosticsPanel
-          sessionId={sessionId}
-          revision={buffer.revision}
-          activeMode={activeMode}
-          capabilities={capabilities}
-          wsConnectionState={wsConnectionState}
-          visionStats={visionStats}
-          diagnostics={diagnostics}
-          onCloseSession={() => void handleCloseSession()}
-          onNewSession={handleNewSession}
         />
       </div>
 

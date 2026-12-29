@@ -107,7 +107,7 @@ async function requestJson<T>(
         code: "service_unreachable",
         retryable: true,
         recoveryAction:
-          "Start the FastAPI service on 127.0.0.1:8000, or browse the labeled Offline Examples below.",
+          "Start the local FastAPI service or retry the connection to the hosted backend.",
       },
     );
   }
