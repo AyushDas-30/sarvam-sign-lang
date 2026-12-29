@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: signsetu
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    envVars:
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: MOCK_SARVAM
+        value: "false"
+      - key: OFFLINE_DEMO_MODE
+        value: "false"
+      - key: PERSIST_AUDIO
+        value: "false"
+      - key: DEFAULT_TARGET_LANG
+        value: od-IN
+      - key: APP_HOST
+        value: "0.0.0.0"
+      # Optional expansion endpoints stay OFF publicly until auth/quotas are added.
+      - key: ENABLE_PRISM
+        value: "false"
+      - key: ENABLE_DICTATE
+        value: "false"
+      - key: ENABLE_DOC_AI
+        value: "false"
+      - key: ENABLE_FAQ_EMBEDDINGS
+        value: "false"

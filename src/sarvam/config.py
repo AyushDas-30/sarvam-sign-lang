@@ -229,7 +229,11 @@ def load_settings(dotenv_path: Path | None = None) -> Settings:
     origins_raw = os.getenv(
         "ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
     )
-    allowed_origins = tuple(o.strip() for o in origins_raw.split(",") if o.strip())
+    allowed_origins_list = [o.strip().rstrip("/") for o in origins_raw.split(",") if o.strip()]
+    render_url = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+    if render_url and render_url not in allowed_origins_list:
+        allowed_origins_list.append(render_url)
+    allowed_origins = tuple(allowed_origins_list)
 
     model_dir_raw = os.getenv("MODEL_DIR", "models/current")
     model_dir = Path(model_dir_raw)

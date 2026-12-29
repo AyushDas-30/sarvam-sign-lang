@@ -14,8 +14,15 @@ import type {
   TTSResponse,
 } from "../types/api";
 
+const RUNTIME_DEFAULT_API_BASE =
+  typeof window !== "undefined" &&
+  window.location?.origin &&
+  !["localhost", "127.0.0.1"].includes(window.location.hostname)
+    ? window.location.origin
+    : "http://127.0.0.1:8000";
+
 export const DEFAULT_API_BASE = (
-  import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000"
+  import.meta.env.VITE_API_BASE_URL || RUNTIME_DEFAULT_API_BASE
 ).replace(/\/+$/, "");
 
 export class ApiClientError extends Error {

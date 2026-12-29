@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from src.pipeline.conversation import ConversationPipeline
 from src.sarvam.client import SarvamService
-from src.sarvam.config import Settings, load_settings
+from src.sarvam.config import PROJECT_ROOT, Settings, load_settings
 from src.sarvam.errors import SarvamIntegrationError, AudioValidationError
 from src.sarvam.expansion_service import SarvamExpansionService
 from src.sarvam.offline import get_offline_example, list_offline_examples
@@ -618,6 +618,44 @@ def create_app(
                 sender_task.cancel()
             if active_session_id is not None and vision_manager.get(active_session_id) is active_runner:
                 await asyncio.to_thread(vision_manager.stop_session, active_session_id)
+
+    frontend_dist = (PROJECT_ROOT / "frontend" / "dist").resolve()
+    if frontend_dist.is_dir() and (frontend_dist / "index.html").is_file():
+        api_prefixes = (
+            "health",
+            "capabilities",
+            "offline-examples",
+            "session",
+            "draft",
+            "speak",
+            "caption",
+            "concepts",
+            "dictate",
+            "documents",
+            "faq",
+            "sign-clips",
+            "vision",
+            "docs",
+            "redoc",
+            "openapi.json",
+        )
+
+        @app.get("/", include_in_schema=False)
+        def serve_spa_root() -> FileResponse:
+            return FileResponse(frontend_dist / "index.html")
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        def serve_spa_or_asset(full_path: str) -> FileResponse:
+            if any(full_path == p or full_path.startswith(f"{p}/") for p in api_prefixes):
+                raise HTTPException(status_code=404, detail="Not found.")
+            candidate = (frontend_dist / full_path).resolve()
+            try:
+                candidate.relative_to(frontend_dist)
+            except ValueError:
+                raise HTTPException(status_code=403, detail="Forbidden.")
+            if candidate.is_file():
+                return FileResponse(candidate)
+            return FileResponse(frontend_dist / "index.html")
 
     return app
 

@@ -1,0 +1,49 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# VCS & Python local artifacts
+.git
+.venv
+venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Node local artifacts (built inside Stage 1)
+frontend/node_modules
+frontend/dist
+frontend/.vite
+
+# Private media, recordings, landmarks, weights & local bundles
+data/raw
+data/private
+data/landmarks
+data/processed
+models
+*.wav
+*.mp3
+*.webm
+*.ogg
+*.mp4
+*.avi
+*.mov
+*.npz
+*.joblib
+*.pkl
+*.pt
+*.pth
+*.onnx
+*.task
+
+# Docs, tests, scripts, logs
+docs
+tests
+scripts
+logs
+tmp
+.cache
+*.log
