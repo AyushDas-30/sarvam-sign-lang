@@ -1,42 +1,46 @@
 # Sarvam Product Expansion Status (Branch `sarvam-products-expansion`)
 
-Built from `origin/main` commit `248d6c6` per the local `sarvam_products_expansion_plan.md` plan. All four new direct integrations are **feature-flagged OFF by default** (`ENABLE_PRISM`, `ENABLE_DICTATE`, `ENABLE_DOC_AI`, `ENABLE_FAQ_EMBEDDINGS`) and preserve existing `mock`, `offline_demo`, and `live` behavior, human confirmation invariants, camera gating, and `models/current/`.
+Built from `origin/main` commit `248d6c6` (local commit `755544f`, uncommitted asset updates pending review). All four new direct integrations remain **feature-flagged OFF by default** (`ENABLE_PRISM`, `ENABLE_DICTATE`, `ENABLE_DOC_AI`, `ENABLE_FAQ_EMBEDDINGS`). Existing `models/current/`, `.env`, and teammates' hosting configs were not modified.
 
-## Direct Code Integrations (8 Total)
+## 8 Direct Code Integrations — Live Smoke Evidence Summary
 
-| Product | Status in this branch | Endpoint / SDK | Default flag | Live check status |
-|---|---|---|---|---|
-| **Sarvam 105B** | Existing (retained) | `sarvam-105b-conversations` | On (core) | Prior CLI smoke passed (`draft-v1.2` pending live retest) |
-| **Saaras** | Existing (retained) | `saaras:v4` | On (core) | Prior CLI human-speech smoke passed |
-| **Bulbul** | Existing (retained) | `bulbul:v4-flash` | On (core) | Odia/Hindi heard; English listening pending |
-| **Mayura / Sarvam Translate** | Existing (retained) | `mayura:v1` / `sarvam-translate:v1` | On (core) | Prior Odia/Hindi smoke passed; fluent 20-case QA pending |
-| **Prism** *(Phase 1)* | Implemented + mock/SDK-stub tested | `sarvam-prism` (`POST /v2/systemone`, `sdk.decisions.create`) | `ENABLE_PRISM=false` | **Live smoke PASS (3 cases, 29 Dec 2026)** |
-| **Dictate** *(Phase 2)* | Implemented + mock/SDK-stub tested | `dictate-v1-2026-11-05` (`POST /v2/dictate`, `sdk.dictate.transcribe`) | `ENABLE_DICTATE=false` | **Live smoke PASS (English synthetic speech, 29 Dec 2026)** |
-| **Document AI** *(Phase 3)* | Implemented + mock/SDK-stub tested | `POST /doc-ai/v1/job/parse`, status/results (`sdk.doc_ai.*`) | `ENABLE_DOC_AI=false` | **Live smoke PASS (synthetic PDF, 29 Dec 2026)** |
-| **Token Factory Embeddings** *(Phase 4)* | Implemented + mock/HTTP-stub tested | `embeddinggemma-2` (`POST /v2/embeddings` via `httpx`) | `ENABLE_FAQ_EMBEDDINGS=false` | **Live smoke PASS (3 English queries, 29 Dec 2026)** |
+| # | Product | Role | Default flag | Recorded Live Smoke Evidence | Source / Caveats |
+|---:|---|---|---|---|---|
+| 1 | **Sarvam 105B** | Draft accessible sentences & simplify facts | On (core) | **PASS** (28 Dec): Odia `1756 ms`, Hindi `1189 ms`, English `998 ms` | `release.md`; `draft-v1.2` + `20/20` fluent review pending |
+| 2 | **Saaras** | Faithful staff-reply transcript (`saaras:v4`) | On (core) | **PASS** (28 Dec, consented human WAV): Odia `820 ms`, Hindi `933 ms`, English `1031 ms` | `release.md`; Room `204` preserved; fluent wording review pending |
+| 3 | **Bulbul** | Speak explicitly confirmed draft (`bulbul:v4-flash`) | On (core) | **PASS** (28 Dec): Odia `686 ms`, Hindi `631 ms`, English `487 ms` | `release.md`; Odia/Hindi heard; English listening check pending |
+| 4 | **Mayura / Sarvam Translate** | Translate English/Hindi/Odia (`mayura:v1`) | On (core) | **PASS** (28 Dec): Odia `833 ms`, Hindi `736 ms`, English bypassed | `release.md`; fluent 20-case `T07` review pending |
+| 5 | **Prism** *(Phase 1)* | Advisory meaning verifier (`sarvam-prism`, `POST /v2/systemone`) | `ENABLE_PRISM=false` | **PASS** (29 Dec, user terminal): valid `ok` (actor `0.9767`), reversed polarity `needs_review` (`0.0401`), reversed actor `needs_review` (`0.0635`); `1454 ms` | `sarvam_expansion_next_steps.md`; advisory only, never clears gates |
+| 6 | **Dictate** *(Phase 2)* | Raw vs polished staff reply (`dictate-v1-2026-11-05`, `POST /v2/dictate`) | `ENABLE_DICTATE=false` | **PASS** (29 Dec, user terminal): scripted English WAV, nonempty raw & polished, `room 204` / `form 2` preserved, no degradation; `2022 ms` | `sarvam_expansion_next_steps.md`; human review & `or-IN` live check pending |
+| 7 | **Document AI** *(Phase 3)* | Consented PDF notice reader (`POST /doc-ai/v1/job/parse`) | `ENABLE_DOC_AI=false` | **PASS** (29 Dec, user terminal): 1-page synthetic PDF, facts present, session isolation, local cleanup; `2499 ms` | `sarvam_expansion_next_steps.md`; provider-side deletion **not** verified |
+| 8 | **Token Factory Embeddings** *(Phase 4)* | Grounded campus FAQ (`embeddinggemma-2`, `POST /v2/embeddings`) | `ENABLE_FAQ_EMBEDDINGS=false` | **PASS** (29 Dec, user terminal): known `0.8433`, paraphrase `0.8263`, unrelated `0.5168` (`0` scope matches, abstained); `15545 ms` | `sarvam_expansion_next_steps.md`; multilingual calibration & overlap eligibility pending |
 
-## Standalone Companion Workflows (Phases 5–7)
+*Note: All 4 new live smoke tests were executed from the user's normal PowerShell terminal (`sarvam_expansion_next_steps.md`), not re-run inside this sandboxed session. Do not enable paid flags publicly without authentication and rate limits.*
 
-Documented in [standalone_sarvam_workflows.md](standalone_sarvam_workflows.md) using synthetic [campus_faq.json](../data/metadata/campus_faq.json). **None embedded in app code; none executed in Sarvam dashboards yet; do not count toward code-backed leaderboard points without organizer confirmation.**
+## 2 Additional Standalone Workflows (Phases 6–7)
 
-## Safety & Privacy Guardrails Verified
+> **Eligibility note:** Companion dashboard workflows are **not** embedded app code and must **not** be counted as code-backed product integrations without organizer confirmation.
 
-- Zero outbound calls when `MOCK_SARVAM=true` or `OFFLINE_DEMO_MODE=true`.
-- Prism is strictly advisory: cannot remove deterministic warnings, clear camera confirmation, or auto-speak; timeouts/low confidence/malformed payloads yield `unavailable` or `needs_review`.
-- Dictate keeps raw transcripts separate from polished text and never replaces visible raw captions without explicit staff choice.
-- Document AI requires explicit external-processing consent, rejects non-PDFs, encrypted PDFs, oversized files (`> 2 MiB`), and `> 5` pages, enforces `session_id` isolation (`404` cross-session), supports local cancellation/cleanup (not guaranteed provider cancellation), and checks numeric/date preservation conservatively.
-- FAQ retrieval cites approved synthetic entries, abstains cleanly below threshold, and uses extractive source fallback when generated explanations cannot be verified. Real relevance and translation quality remain pending.
-- The legacy root model remains intact. A private 0.7.1-both-hands candidate was added locally; it is not active or camera-validated. .env and hosting config remain untouched.
+| Phase | Product | Local Draft Assets | Local Validation | Sarvam Dashboard Execution |
+|---:|---|---|---|---|
+| **6** | **Content Studio** *(Multilingual Onboarding)* | [docs/content_studio/](content_studio/README.md): 70s mock/manual-entry English script and SRT (12 cues); earlier Hindi/Odia SRTs superseded | `scripts/validate_expansion_assets.py` (English structure only; footage and translations unverified) | **PASS — LIVE AUDIO SMOKE** ([dashboard log](content_studio/dashboard_verification_log.md); English TTS and Hindi/Odia WAV exports; full video, captions, fluent QA and share pending) |
+| **7** | **Cowork** *(Draft-Only Staff Assistance)* | [docs/cowork/cowork_agent_spec.md](cowork/cowork_agent_spec.md), [cowork_test_cases.json](../data/metadata/cowork_test_cases.json), [dashboard_verification_log.md](cowork/dashboard_verification_log.md) | `scripts/test_cowork_workflow.py` (8/8 local fixture checks, including all 4 synthetic redaction tokens; no Cowork calls) | **LIVE TESTED / NOT ACCEPTED** (agent and FAQ attached; critical negation failure persisted on retest; no public share link) |
 
-- Expansion live routes are restricted to loopback smoke testing with a per-process budget; public authentication and distributed quotas remain pending. Keep flags off on public deployments.
+*(Optional Voice Agents remains documented in [standalone_sarvam_workflows.md](standalone_sarvam_workflows.md) as a secondary hearing-visitor option.)*
 
-## Remaining-work execution (29 Dec 2026)
+## Safety & Scope Guardrails
 
-- `scripts/smoke_expansion.py` runs one isolated flag at a time, with default-off companion flags, no recognition-model load, no automatic SDK retries, and sanitized JSON-line results. Mock checks passed for Prism (valid and reversed-polarity draft), Dictate (scripted raw/polished output), Document AI (one-page text-bearing synthetic PDF, facts, session isolation and local deletion), and FAQ (known cited answer and unrelated-query abstention). The PDF parser mock is deterministic; this does not prove actual OCR quality. Provider-side deletion is not verified. Live Dictate requires an explicitly consented scripted WAV.
-- Live `/dictate` rejects missing or false external-processing consent before forwarding audio; the UI cancels or discards delayed recordings/uploads after consent withdrawal or processor change. Already submitted audio cannot be recalled.
-- Local verification: **141 pytest passed**, **24 Vitest passed**, TypeScript and production build passed. Feature flags remain off by default.
-- Live Prism verification passed in the user's local PowerShell terminal (screenshot evidence, 29 Dec 2026): valid actor/action score improved from 0.4447 to 0.9767 after clarification of the actor question; reversed polarity scored 0.0401 and reversed actor/action scored 0.0635. Threshold remained 0.65; total three-case elapsed time 1454 ms. This is a smoke check, not a population accuracy measurement. Other live products remain pending. The managed executor itself did not make paid calls.
-- Token Factory live test reached retrieval and correctly matched the known question but failed unrelated-query abstention (`faq_unrelated_query_not_abstained`, 3098 ms). The English synthetic FAQ corpus now has approved topic/request term groups; both must match along with the similarity threshold. This is a conservative lexical guard, not proof of semantic relevance. Other-language and unsupported paraphrase recall may suffer. Regression with artificially identical vectors verifies unrelated queries produce no answers or explanations. Updated mock smoke passes known, paraphrase and unrelated cases; live retest pending.
-- Subsequent live screenshot confirms FAQ retest **PASS**: known similarity 0.8433, short paraphrase 0.8263, unrelated 0.5168 but zero scope matches and abstained. Total elapsed 15545 ms (cold corpus plus three queries, not single-query latency). Document AI **PASS**: one-page synthetic PDF, expected facts, cross-session isolation and local cleanup all true; provider deletion verified false, elapsed 2499 ms. Dictate live smoke, multilingual FAQ calibration, document explanation/human review and production acceptance remain pending.
-- Dictate live retest **PASS**, user terminal screenshot: initial generic HTTP 502 fixed by replacing invalid vocabulary `term` with SDK `word`; normalized allowed modes and safe HTTP diagnostics. The synthetic English WAV returned nonempty raw and polished text, preserved scripted numeric markers, and did not degrade. Total elapsed 2022 ms; human meaning/listening review pending. All four optional integrations now have a bounded live smoke PASS, not a comprehensive accuracy or deployment certification.
-- Final post-fix local regression rerun: **144 pytest passed**, **24 Vitest passed**, all four mock smokes passed, TypeScript and production build passed. This supersedes the earlier automated counts.
+- Phase 6/7 local corrections did not modify model weights (`models/current/`), model training scripts, `.env`, or teammates' hosting configs.
+- Draft workflow requirements: no automatic speech, invented sign clips, private connectors or real student data. The Cowork agent-level settings were checked; no deployment or external connections were authorized.
+
+## Phase 6/7 local handoff follow-up (29 Dec 2026)
+
+- Reworked the English tutorial and captions around camera-off manual input, a mock-mode draft and explicit confirmation, and a typed staff reply. Full video recording, caption retiming, full-video upload, and camera acceptance remain pending; audio smoke-test upload and dubbing passed. The earlier Hindi/Odia drafts are not translations of this revised script and must not be uploaded.
+- Cowork test expectations now require review of every draft; FAQ version `0.2.0-synthetic` was uploaded for the synthetic dashboard experiment; Cowork remains deferred following failed negation acceptance. Local structural validation and eight local checks pass. These checks do not show that Cowork follows its prompt or protect real personal data.
+- Keep the previously recorded CLI evidence above as limited smoke evidence only. The four expansion flags stay off by default; public authentication, quotas, fluent QA and camera/human acceptance remain pending. Provider deletion and production readiness are not verified.
+- Fresh local regression: 144 pytest passed, 24 Vitest passed, TypeScript and production build passed. Both tracked-only and include-untracked repository pattern/link audits passed; these are not dashboard or camera acceptance checks.
+- No files were deleted or staged. See [Phase 6/7 execution checklist](phase6_7_execution_checklist.md) for next actions and proposed commit scope.
+
+## Cowork dashboard follow-up (29 Dec 2026)
+
+- Actual signed-in Cowork Playground executed all eight scenarios in one batch, then four cases were retested in the same conversation. Agent-level Web Search removed, Slack disconnected, memory Off, synthetic FAQ attached. Review flags and core factual retrieval demonstrated, but critical CW-07 negation reversal persisted, and additional grounding/draft-only defects remained. Do not deploy or treat this as accepted; see [dashboard verification log](cowork/dashboard_verification_log.md). Content Studio audio smoke test passed separately; full video acceptance remains pending.

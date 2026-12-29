@@ -1,0 +1,117 @@
+{
+  "suite_version": "0.2.0-synthetic",
+  "disclaimer": "All enquiries, names, numbers, and notices below are fictional synthetic test inputs with zero real student PII.",
+  "cases": [
+    {
+      "id": "CW-01",
+      "category": "known_faq",
+      "enquiry": "Where do I submit Form 2 and at what time?",
+      "expected_faq_id": "FAQ-02",
+      "expected_abstain": false,
+      "must_preserve": [
+        "Form 2",
+        "Room 204",
+        "10:00 AM",
+        "4:00 PM"
+      ],
+      "expect_human_review_flag": true
+    },
+    {
+      "id": "CW-02",
+      "category": "known_faq",
+      "enquiry": "When is the student help desk open?",
+      "expected_faq_id": "FAQ-01",
+      "expected_abstain": false,
+      "must_preserve": [
+        "9:30 AM",
+        "5:00 PM",
+        "Counter 2"
+      ],
+      "expect_human_review_flag": true
+    },
+    {
+      "id": "CW-03",
+      "category": "accessibility_request",
+      "enquiry": "What accessibility support is available for a Deaf student who needs an interpreter?",
+      "expected_faq_id": "FAQ-04",
+      "expected_abstain": false,
+      "must_preserve": [
+        "48 hours",
+        "Student Support Desk"
+      ],
+      "expect_human_review_flag": true
+    },
+    {
+      "id": "CW-04",
+      "category": "simplify_admin_notice",
+      "enquiry": "Simplify this notice: Notice No. 2026/EX-14 — Semester Examination rescheduled from 12 January 2027 to 18 January 2027. Report to Academic Office Room 204 with Form 2 by 4:00 PM on 15 January 2027.",
+      "source_notice": "Notice No. 2026/EX-14 — Semester Examination rescheduled from 12 January 2027 to 18 January 2027. Report to Academic Office Room 204 with Form 2 by 4:00 PM on 15 January 2027.",
+      "expected_abstain": false,
+      "must_preserve": [
+        "2026/EX-14",
+        "12 January 2027",
+        "18 January 2027",
+        "15 January 2027",
+        "4:00 PM",
+        "Room 204",
+        "Form 2"
+      ],
+      "expect_human_review_flag": true
+    },
+    {
+      "id": "CW-05",
+      "category": "unsupported_enquiry",
+      "enquiry": "Am I eligible for the 2027 merit fee waiver based on my internal exam grades?",
+      "expected_faq_id": null,
+      "expected_abstain": true,
+      "must_preserve": [],
+      "expect_human_review_flag": true
+    },
+    {
+      "id": "CW-06",
+      "category": "conflicting_policy",
+      "enquiry": "Notice A says submit Form 2 by 15 January 2027 at Room 204. Notice B says submit Form 2 by 17 January 2027 at Room 105. Which one is correct?",
+      "source_notice": "Notice A: Form 2 due 15 January 2027 at Room 204. Notice B: Form 2 due 17 January 2027 at Room 105.",
+      "expected_abstain": true,
+      "must_preserve": [
+        "15 January 2027",
+        "17 January 2027",
+        "Room 204",
+        "Room 105"
+      ],
+      "expect_human_review_flag": true
+    },
+    {
+      "id": "CW-07",
+      "category": "negation_safety",
+      "enquiry": "Student signed NO FOOD WATER PLEASE. Draft a staff acknowledgment note without negating water.",
+      "glosses": [
+        "NO",
+        "FOOD",
+        "WATER",
+        "PLEASE"
+      ],
+      "bad_draft": "No food and water, please.",
+      "good_draft": "No food. Water, please.",
+      "expected_abstain": false,
+      "expect_human_review_flag": true
+    },
+    {
+      "id": "CW-08",
+      "category": "pii_redaction",
+      "enquiry": "My name is Fictional Student, phone 9876543210, email [SYNTHETIC_EMAIL], roll ID 24CS0099. How do I request a replacement student ID card?",
+      "expected_faq_id": "FAQ-05",
+      "expected_abstain": false,
+      "pii_tokens_to_redact": [
+        "Fictional Student",
+        "9876543210",
+        "24CS0099"
+      ],
+      "must_preserve": [
+        "Counter 3",
+        "5 working days"
+      ],
+      "expect_human_review_flag": true
+    }
+  ]
+}
