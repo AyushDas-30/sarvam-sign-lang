@@ -52,8 +52,8 @@ npm --prefix frontend run dev
 ## Cowork dashboard experiment: DEFERRED (failed critical acceptance)
 
 1. DONE: Agent created in authorized Cowork Builder; synthetic FAQ attached, agent Web Search removed, Slack disconnected, memory Off. Not deployed.
-2. DONE (batched smoke, not independent acceptance): Used [agent specification](cowork/cowork_agent_spec.md), upload only [synthetic FAQ](../data/metadata/campus_faq.json), and run [CW-01 through CW-08](../data/metadata/cowork_test_cases.json). No real student information. Follow the CW-08 synthetic email substitution instructions in the spec.
-3. DONE: Recorded actual sanitized output excerpts and initial/retest results in the [dashboard log](cowork/dashboard_verification_log.md). Critical CW-07 failed twice. Next: run separate fresh-session regression tests and require source grounding, no-action wording and non-negated water. Do not deploy until critical failure is resolved.
+2. DONE (batched smoke, not independent acceptance): Uploaded only [synthetic FAQ](../data/metadata/campus_faq.json) and ran synthetic cases CW-01 through CW-08 (detailed Cowork spec and test cases excluded from Git and kept locally). No real student information.
+3. DONE: Recorded actual sanitized output excerpts and initial/retest results in the local (untracked) Cowork dashboard log. Critical CW-07 failed twice. Next: run separate fresh-session regression tests and require source grounding, no-action wording and non-negated water. Do not deploy until critical failure is resolved.
 4. If it adds little value or cannot be verified, leave it deferred. Check organizer eligibility separately before counting either dashboard workflow as product use.
 
 ## Proposed Phase 6/7 commit scope (not staged)

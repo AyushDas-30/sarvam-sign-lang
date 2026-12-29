@@ -24,7 +24,7 @@ Built from `origin/main` commit `248d6c6` (local commit `755544f`, uncommitted a
 | Phase | Product | Local Draft Assets | Local Validation | Sarvam Dashboard Execution |
 |---:|---|---|---|---|
 | **6** | **Content Studio** *(Multilingual Onboarding)* | [docs/content_studio/](content_studio/README.md): 70s mock/manual-entry English script and SRT (12 cues); earlier Hindi/Odia SRTs superseded | `scripts/validate_expansion_assets.py` (English structure only; footage and translations unverified) | **PASS — LIVE AUDIO SMOKE** ([dashboard log](content_studio/dashboard_verification_log.md); English TTS and Hindi/Odia WAV exports; full video, captions, fluent QA and share pending) |
-| **7** | **Cowork** *(Draft-Only Staff Assistance)* | [docs/cowork/cowork_agent_spec.md](cowork/cowork_agent_spec.md), [cowork_test_cases.json](../data/metadata/cowork_test_cases.json), [dashboard_verification_log.md](cowork/dashboard_verification_log.md) | `scripts/test_cowork_workflow.py` (8/8 local fixture checks, including all 4 synthetic redaction tokens; no Cowork calls) | **LIVE TESTED / NOT ACCEPTED** (agent and FAQ attached; critical negation failure persisted on retest; no public share link) |
+| **7** | **Cowork** *(Draft-Only Staff Assistance)* | Excluded from repo (`docs/cowork/` and `cowork_test_cases.json` kept locally only) | Local fixture checks kept untracked; not Cowork verification | **DEFERRED / NOT ACCEPTED** (agent and FAQ attached; critical negation failure persisted on retest; no public share link) |
 
 *(Optional Voice Agents remains documented in [standalone_sarvam_workflows.md](standalone_sarvam_workflows.md) as a secondary hearing-visitor option.)*
 
@@ -43,4 +43,4 @@ Built from `origin/main` commit `248d6c6` (local commit `755544f`, uncommitted a
 
 ## Cowork dashboard follow-up (29 Dec 2026)
 
-- Actual signed-in Cowork Playground executed all eight scenarios in one batch, then four cases were retested in the same conversation. Agent-level Web Search removed, Slack disconnected, memory Off, synthetic FAQ attached. Review flags and core factual retrieval demonstrated, but critical CW-07 negation reversal persisted, and additional grounding/draft-only defects remained. Do not deploy or treat this as accepted; see [dashboard verification log](cowork/dashboard_verification_log.md). Content Studio audio smoke test passed separately; full video acceptance remains pending.
+- Actual signed-in Cowork Playground executed all eight scenarios in one batch, then four cases were retested in the same conversation. Agent-level Web Search removed, Slack disconnected, memory Off, synthetic FAQ attached. Review flags and core factual retrieval demonstrated, but critical CW-07 negation reversal persisted, and additional grounding/draft-only defects remained. Do not deploy or treat this as accepted (detailed Cowork log kept local and excluded from Git). Content Studio audio smoke test passed separately; full video acceptance remains pending.

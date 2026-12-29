@@ -8,8 +8,7 @@ These three workflows are **separate, dashboard-configured companion artifacts**
 
 ## Phase 5 — Voice Agents (Staff / Hearing-Visitor FAQ Assistant)
 
-- **Status:** `PENDING AUTHORIZED DASHBOARD ACCESS`
-- **Prepared configuration and test matrix:** [voice_agent_setup.md](voice_agent_setup.md). Dashboard access from the managed browser returned HTTP 403 on 29 Dec 2026; creation and verification remain pending.
+- **Status:** `DEFERRED / PENDING AUTHORIZED DASHBOARD ACCESS` (local Voice Agent setup draft excluded from Git). Dashboard access from the managed browser returned HTTP 403 on 29 Dec 2026; creation and verification remain pending.
 - **Source corpus:** [campus_faq.json](../data/metadata/campus_faq.json) (synthetic sample data — replace with institution-approved policies before any real deployment).
 - **Primary accessibility rule:** Text and signing remain primary inside SignSetu. This voice agent is strictly optional for hearing visitors or staff; zero telephony rental, outbound calling, or real student PII.
 - **Dashboard setup steps:**
@@ -41,10 +40,7 @@ These three workflows are **separate, dashboard-configured companion artifacts**
 
 ## Phase 7 — Cowork (Staff Draft-Only Escalation Workflow)
 
-- **Status:** `PENDING AUTHORIZED DASHBOARD ACCESS`
-- **Source corpus:** [campus_faq.json](../data/metadata/campus_faq.json) + synthetic sample notices.
-- **Safety rule:** Draft-only output reviewed by human staff. Do **not** connect private college email, calendars, Slack, or real student records without written authorization. Never send student messages automatically.
-- **Detailed draft-only prompt and dashboard plan:** [Cowork specification](cowork/cowork_agent_spec.md). Use only `0.2.0-synthetic` FAQ, verify connectors are off, and require human review for every output. Record all 8 actual dashboard cases in [verification log](cowork/dashboard_verification_log.md).
+- **Status:** `DEFERRED / NOT ACCEPTED` (detailed Cowork spec, test cases, and dashboard log excluded from Git and kept locally). Critical CW-07 negation failure persisted during Playground testing on 29 Dec 2026.
 - **Workflow prompt / setup:**
   1. Ground the Cowork agent on the approved public/synthetic FAQ entries.
   2. Configure output template: `Summary`, `Matched FAQ ID(s)`, `Missing Information`, `Draft Staff Reply (Review Required)`, `Escalation Destination`.
