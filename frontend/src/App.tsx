@@ -242,11 +242,11 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
             if (browserPreviewOnlyRef.current) return;
             if (typeof parsed.camera_active === "boolean") {
               setCameraActive(parsed.camera_active);
-                if (parsed.camera_active) setCameraStarting(false);
-                else if (parsed.camera_recognition_available === false) stopBrowserCamera();
+              if (parsed.camera_active) setCameraStarting(false);
+              else if (parsed.camera_recognition_available === false) stopBrowserCamera();
             }
             if (parsed.camera_active) {
-                setVisionNotice("Camera active - perform deliberate signs with brief release between repeats.");
+              setVisionNotice("Camera active - perform deliberate signs with brief release between repeats.");
             }
           } else if (parsed.event === "candidate") {
             setVisionReviewSuggested(false);
@@ -263,8 +263,8 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
                 polarity
                   ? `Added camera token: ${parsed.label} — confirm polarity before drafting.`
                   : uncertain
-                  ? `Added uncertain camera token: ${parsed.label} — verify or replace before drafting.`
-                  : `Added camera token: ${parsed.label}. Release before repeating.`,
+                    ? `Added uncertain camera token: ${parsed.label} — verify or replace before drafting.`
+                    : `Added camera token: ${parsed.label}. Release before repeating.`,
               );
             }
           } else if (parsed.event === "released") {
@@ -279,7 +279,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
             setVisionReviewSuggested(true);
             setVisionNotice("Pause detected — review tokens and press Review & Draft (never auto-speaks).");
           } else if (parsed.event === "camera_lost" || parsed.event === "error") {
-              stopBrowserCamera();
+            stopBrowserCamera();
             setCameraActive(false);
             setCameraPreviewUrl(null);
             setVisionState("Idle");
@@ -287,7 +287,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
               parsed.reason || "Camera lost — continuing safely with manual selection.",
             );
           } else if (parsed.event === "stopped") {
-              stopBrowserCamera();
+            stopBrowserCamera();
             setCameraActive(false);
             setCameraPreviewUrl(null);
             setVisionState("Idle");
@@ -465,8 +465,10 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
         onStream: stream => {
           if (controller.signal.aborted || ws.readyState !== WebSocket.OPEN) { stopBrowserCamera(); return; }
           setBrowserStream(stream);
-          ws.send(JSON.stringify({ action: "start", source: "browser", session_id: sessionIdRef.current,
-            send_preview: false, min_confidence: minConfidence }));
+          ws.send(JSON.stringify({
+            action: "start", source: "browser", session_id: sessionIdRef.current,
+            send_preview: false, min_confidence: minConfidence
+          }));
         },
         onFrame: frame => {
           if (!controller.signal.aborted && ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 16384) {
@@ -728,14 +730,14 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
   const handleSaveMeaning = useCallback(async () => {
     if (bufferRef.current.tokens.some((token) => token.uncertain)) return;
     if (!draft || draftStale || draftLoading || !meaningConfirmed || !sourceEdit.trim() || !overrideText.trim() ||
-        draft.glosses.some((gloss) => gloss.trim().toUpperCase() === "UNKNOWN")) return;
+      draft.glosses.some((gloss) => gloss.trim().toUpperCase() === "UNKNOWN")) return;
     const requestSeq = ++draftSeqRef.current;
     const isCurrent = () => requestSeq === draftSeqRef.current && sessionIdRef.current === sessionId;
     setDraftLoading(true);
     setStudentError(null);
     revokeAudioUrl();
     try {
-      const {data} = await client.reviewDraft({
+      const { data } = await client.reviewDraft({
         session_id: sessionId, draft_id: draft.draft_id, revision: draft.revision,
         source_sentence: sourceEdit.trim(), translated_text: overrideText.trim(), meaning_confirmed: true,
       });
@@ -749,19 +751,19 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
       if (!isCurrent()) return;
       setMeaningConfirmed(false);
       setStudentError(err instanceof ApiClientError
-        ? {message: err.message, recovery: err.recoveryAction, code: err.code}
-        : {message: "Could not save meaning review.", recovery: "Keep both texts and retry the review."});
+        ? { message: err.message, recovery: err.recoveryAction, code: err.code }
+        : { message: "Could not save meaning review.", recovery: "Keep both texts and retry the review." });
     } finally {
       if (isCurrent()) setDraftLoading(false);
     }
   }, [draft, draftStale, draftLoading, meaningConfirmed, sourceEdit, overrideText,
-      sessionId, client, revokeAudioUrl]);
+    sessionId, client, revokeAudioUrl]);
 
   // Explicit Confirm & Speak
   const handleConfirmAndSpeak = useCallback(async () => {
     if (bufferRef.current.tokens.some((token) => token.uncertain)) return;
     if (!draft || draftStale || draftLoading || speakLoading || needsMeaningReview ||
-        draft.glosses.some((gloss) => gloss.trim().toUpperCase() === "UNKNOWN")) return;
+      draft.glosses.some((gloss) => gloss.trim().toUpperCase() === "UNKNOWN")) return;
     const textToSpeak = draft.translated_text;
     const localKey = `${sessionId}|${draft.draft_id}|${draft.revision}|${textToSpeak}|${voice}|${pace}`;
 
@@ -1025,7 +1027,7 @@ export const App: React.FC<AppProps> = ({ apiClient, disableWebSocket = false })
               {modeBadge()}
             </div>
             <p className="brand-subtitle">
-              Limited-vocabulary two-way college help desk assistant (English · Hindi · Odia)
+              Two-way college help desk assistant (English · Hindi · Odia)
             </p>
           </div>
 
